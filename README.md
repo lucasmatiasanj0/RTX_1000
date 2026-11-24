@@ -84,3 +84,9 @@ cmake --build build-tests
 | 6 / 7 / 8 / 9 / 0 | X-Pad roll at 1/1, 1/2, 1/4, 1/8, 1/16 beat. LATCH on (default): press to start, press again to stop. LATCH off: rolls while held |
 | R | RELEASE: play the release effect and clear all other effects |
 | A | SYNC: listen to the kick for a few beats and line the beat grid up with it (AUTO BPM does this continuously) |
+
+## Licence
+
+RTX-1000 is licensed under the [GNU AGPL v3.0](LICENSE). Third-party components and
+trademarks are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+RTX-1000 is an independent project, not affiliated with Pioneer DJ / AlphaTheta.
