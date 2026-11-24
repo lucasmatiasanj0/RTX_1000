@@ -152,6 +152,49 @@ RTX_TEST (xpad_speed_change_while_held)
     RTX_CHECK (h == expected);
 }
 
+RTX_TEST (xpad_external_clock_jump_does_not_burst)
+{
+    // Rolling 1/16 while the external clock (Link) jumps 10 beats ahead, then 3 back.
+    Rig rig;
+    useImpulseKick (rig);
+    std::vector<float> l (48000, 0.0f), r = l;
+    double beat = 0.0;
+    rig.run (l, r, [&] (std::size_t off)
+    {
+        rig.xpad->touch (4);
+        if (off == 12032) beat += 10.0;
+        if (off == 24000) beat -= 3.0;
+        rig.engine.syncClock (120.0, beat);
+        beat += static_cast<double> (kBlock) / 24000.0;
+    });
+
+    // 1/16 beat = 1500 samples: never two hits closer than that.
+    const auto h = hits (l);
+    bool spaced = h.size() > 20;
+    for (std::size_t k = 1; k < h.size(); ++k)
+        spaced = spaced && h[k] - h[k - 1] >= 1400;
+    RTX_CHECK (spaced);
+}
+
+RTX_TEST (xpad_follows_external_clock_grid)
+{
+    // Link says beat 0.3 at sample 0: 1/4 hits must land where the beat crosses 0.5, 0.75, ...
+    Rig rig;
+    useImpulseKick (rig);
+    std::vector<float> l (24000, 0.0f), r = l;
+    double beat = 0.3;
+    rig.run (l, r, [&] (std::size_t)
+    {
+        rig.xpad->touch (2);
+        rig.engine.syncClock (120.0, beat);
+        beat += static_cast<double> (kBlock) / 24000.0;
+    });
+    const auto h = hits (l);
+    RTX_CHECK (! h.empty());
+    if (! h.empty())
+        RTX_CHECK (h[0] == 4800); // (0.5 - 0.3) beats * 24000 samples per beat
+}
+
 RTX_TEST (xpad_pitch_changes_playback_speed)
 {
     Rig rig;

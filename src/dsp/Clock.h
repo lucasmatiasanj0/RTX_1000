@@ -67,6 +67,16 @@ public:
     double getBeatPosition() const noexcept { return beatPosition; }
     double getBeatPhase() const noexcept { return beatPosition - std::floor (beatPosition); }
 
+    /**
+     * Follow an external clock (Ableton Link): exact tempo, no rounding, and the
+     * beat position the external source reports for the start of this block.
+     */
+    void syncTo (double externalBpm, double externalBeat) noexcept
+    {
+        bpm = std::clamp (externalBpm, 20.0, 999.0);
+        beatPosition = externalBeat;
+    }
+
     /** Manual phase nudge in beats (positive = later). */
     void nudge (double beats) noexcept { beatPosition += beats; }
 

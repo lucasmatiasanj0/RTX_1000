@@ -40,12 +40,18 @@ Steps 1–3 can be done by script with Voicemeeter's remote DLL
    at 512 samples and reported 32 ms.
 4. **RTX-1000 → Options → Audio/MIDI Settings:** type **ASIO**, device
    **Voicemeeter Insert Virtual ASIO**, input and output channels **7 + 8**.
-5. **rekordbox → Preferences → Audio:** output to **Voicemeeter Input (VAIO)**.
-   Master on 1/2 goes through RTX-1000; cue on 3/4 (if rekordbox sends it there)
-   passes Voicemeeter unprocessed, as the blueprint asks. *Still to verify:* that
-   rekordbox offers this output while the FLX4 is connected, and that the cue
-   reaches the FLX4's headphones.
-6. Play a track. RTX-1000's IN meter should move; FX ON / OFF should be audible
+5. **rekordbox → Preferences → Audio:** audio device **Voicemeeter Virtual ASIO**
+   (not the "Voicemeeter Input" Windows device: Windows exposes that one as
+   stereo only, so rekordbox has nowhere to send the headphone cue). Output
+   channels: **Master 1/2, Headphones 3/4**. Voicemeeter passes 1/2 through
+   RTX-1000 (insert 7/8) and 3/4 untouched to the FLX4, whose Windows device has
+   4 channels (master 1/2, headphones 3/4). So the cue is unprocessed, as the
+   blueprint asks.
+6. **rekordbox: turn LINK on** (and BEAT SYNC on the playing deck). RTX-1000's
+   status line then reads "LINK: following … BPM" and every synced effect uses
+   rekordbox's exact tempo and beat. If X-Pad hits land early or late against
+   the music, adjust the ms box next to LINK.
+7. Play a track. RTX-1000's IN meter should move; FX ON / OFF should be audible
    in the FLX4's master. The status line shows driver, rate, buffer and the
    driver-reported round-trip latency.
 

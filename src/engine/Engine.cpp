@@ -65,6 +65,12 @@ void Engine::setBpm (double bpm) noexcept
     displayedBpm.store (clock.getBpm(), std::memory_order_relaxed);
 }
 
+void Engine::syncClock (double bpm, double beatPosition) noexcept
+{
+    clock.syncTo (bpm, beatPosition);
+    displayedBpm.store (clock.getBpm(), std::memory_order_relaxed);
+}
+
 void Engine::process (float* const* channels, int numChannels, int numSamples) noexcept
 {
     // Taps are honoured even in bypass so the DJ can set tempo before engaging.

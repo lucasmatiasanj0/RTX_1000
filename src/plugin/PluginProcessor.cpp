@@ -32,6 +32,8 @@ RtxAudioProcessor::RtxAudioProcessor()
     mixParam     = state.getRawParameterValue (ParamIDs::mix);
     limiterParam = state.getRawParameterValue (ParamIDs::limiterOn);
     bpmParam     = state.getRawParameterValue (ParamIDs::bpm);
+    linkOnParam     = state.getRawParameterValue (ParamIDs::linkOn);
+    linkOffsetParam = state.getRawParameterValue (ParamIDs::linkOffset);
 
     sceneOnParam     = state.getRawParameterValue (ParamIDs::sceneOn);
     sceneDepthParam  = state.getRawParameterValue (ParamIDs::sceneDepth);
@@ -80,6 +82,19 @@ RtxAudioProcessor::RtxAudioProcessor()
     auto releaseFx = std::make_unique<fx::ReleaseFx>();
     release = releaseFx.get();
     engine.addSection (std::move (releaseFx));
+
+    // Link is switched on/off from the message thread (it is not real-time safe).
+    timerCallback();
+    startTimerHz (5);
+}
+
+void RtxAudioProcessor::timerCallback()
+{
+   #if RTX_WITH_LINK
+    link.setEnabled (linkOnParam->load() >= 0.5f);
+    linkEnabled.store (link.isEnabled(), std::memory_order_relaxed);
+    linkPeers.store (static_cast<int> (link.numPeers()), std::memory_order_relaxed);
+   #endif
 }
 
 void RtxAudioProcessor::setParameter (const char* id, float value)
@@ -119,6 +134,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout RtxAudioProcessor::createLay
                                                        NormalisableRange<float> (70.0f, 180.0f, 0.1f), 128.0f,
                                                        AudioParameterFloatAttributes().withStringFromValueFunction (
                                                            [] (float v, int) { return String (v, 1); })));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::linkOn, 1 }, "Link", true));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::linkOffset, 1 }, "Link Sync Offset",
+                                                       NormalisableRange<float> (-100.0f, 100.0f, 1.0f), 0.0f,
+                                                       AudioParameterFloatAttributes().withLabel ("ms").withStringFromValueFunction (
+                                                           [] (float v, int) { return (v > 0.0f ? "+" : "") + String (roundToInt (v)) + " ms"; })));
 
     // Isolate FX
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::isoOn, 1 }, "Isolate On", true));
@@ -176,6 +196,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout RtxAudioProcessor::createLay
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::xpadOn, 1 }, "X-Pad On", true));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::xpadSource, 1 }, "X-Pad Sound", sourceNames, 0));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::xpadQuantize, 1 }, "X-Pad Quantize", true));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::xpadLatch, 1 }, "X-Pad Latch", true));
 
     auto percent = AudioParameterFloatAttributes().withStringFromValueFunction (
         [] (float v, int) { return String (roundToInt (v * 100.0f)) + " %"; });
@@ -224,6 +245,11 @@ void RtxAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     forwardParameters();
     engine.reset();
 
+    samplesProcessed = 0.0;
+   #if RTX_WITH_LINK
+    link.resetTimeFilter();
+   #endif
+
     setLatencySamples (0); // no look-ahead anywhere in the chain
 }
 
@@ -244,6 +270,21 @@ void RtxAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     storePeak (inputPeak, peakOf (buffer, numIn, numSamples));
 
     forwardParameters();
+
+    // Follow rekordbox's tempo and beat over Link when a peer is there; otherwise
+    // the manual / tap BPM stays in charge. The offset lines our beat grid up with
+    // the music as it reaches us (positive = our grid later).
+    bool following = false;
+   #if RTX_WITH_LINK
+    double linkBpm = 0.0, linkBeat = 0.0;
+    if (link.capture (samplesProcessed, -1000.0 * linkOffsetParam->load (std::memory_order_relaxed), linkBpm, linkBeat))
+    {
+        engine.syncClock (linkBpm, linkBeat);
+        following = true;
+    }
+   #endif
+    linkFollowing.store (following, std::memory_order_relaxed);
+    samplesProcessed += numSamples;
 
     engine.process (buffer.getArrayOfWritePointers(), numOut, numSamples);
 

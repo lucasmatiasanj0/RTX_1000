@@ -5,6 +5,9 @@
 #include "fx/ReleaseFx.h"
 #include "fx/SceneFx.h"
 #include "fx/XPadFx.h"
+#if RTX_WITH_LINK
+ #include "LinkSync.h"
+#endif
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -17,6 +20,8 @@ namespace ParamIDs
     inline constexpr const char* mix       = "mix";
     inline constexpr const char* limiterOn = "limiterOn";
     inline constexpr const char* bpm       = "bpm";
+    inline constexpr const char* linkOn    = "linkOn";
+    inline constexpr const char* linkOffset = "linkOffsetMs";
 
     inline constexpr const char* sceneOn     = "sceneOn";
     inline constexpr const char* sceneDepth  = "sceneDepth";
@@ -34,6 +39,7 @@ namespace ParamIDs
     inline constexpr const char* xpadOn       = "xpadOn";
     inline constexpr const char* xpadSource   = "xpadSource";
     inline constexpr const char* xpadQuantize = "xpadQuantize";
+    inline constexpr const char* xpadLatch    = "xpadLatch";
     // Per sound, indexed Kick, Snare, Clap, Hi-Hat
     inline constexpr const char* xpadLevel[]  = { "xpadKickLevel", "xpadSnareLevel", "xpadClapLevel", "xpadHatLevel" };
     inline constexpr const char* xpadPitch[]  = { "xpadKickPitch", "xpadSnarePitch", "xpadClapPitch", "xpadHatPitch" };
@@ -50,7 +56,8 @@ namespace ParamIDs
  * sits between rekordbox's virtual output and the FLX4, see docs/ROUTING.md)
  * and by the VST3.
  */
-class RtxAudioProcessor final : public juce::AudioProcessor
+class RtxAudioProcessor final : public juce::AudioProcessor,
+                                private juce::Timer
 {
 public:
     RtxAudioProcessor();
@@ -100,7 +107,13 @@ public:
     float getOutputPeak() const noexcept { return outputPeak.load (std::memory_order_relaxed); }
     void resetPeaks() noexcept { inputPeak.store (0.0f); outputPeak.store (0.0f); }
 
+    /** For the UI: is the clock following Link right now, and how many Link peers are there? */
+    bool isLinkFollowing() const noexcept { return linkFollowing.load (std::memory_order_relaxed); }
+    int getLinkPeers() const noexcept { return linkPeers.load (std::memory_order_relaxed); }
+    bool isLinkEnabled() const noexcept { return linkEnabled.load (std::memory_order_relaxed); }
+
 private:
+    void timerCallback() override;
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
     juce::AudioProcessorValueTreeState state;
@@ -111,6 +124,15 @@ private:
     std::atomic<float>* limiterParam = nullptr;
     std::atomic<float>* bpmParam = nullptr;
     float lastBpmParam = -1.0f;
+
+    std::atomic<float>* linkOnParam = nullptr;
+    std::atomic<float>* linkOffsetParam = nullptr;
+   #if RTX_WITH_LINK
+    LinkSync link;
+   #endif
+    double samplesProcessed = 0.0;
+    std::atomic<bool> linkFollowing { false }, linkEnabled { false };
+    std::atomic<int> linkPeers { 0 };
 
     fx::IsolateFx* isolate = nullptr; // owned by engine
     std::atomic<float>* isoOnParam = nullptr;

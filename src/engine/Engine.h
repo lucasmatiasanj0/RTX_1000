@@ -36,6 +36,8 @@ public:
     void setMix (float wet01) noexcept;
     void setLimiterEnabled (bool enabled) noexcept { limiterEnabled = enabled; }
     void setBpm (double bpm) noexcept;
+    /** [audio] Follow an external clock for this block (call before process). */
+    void syncClock (double bpm, double beatPosition) noexcept;
 
     // any thread
     void requestTap() noexcept { pendingTaps.fetch_add (1, std::memory_order_relaxed); }

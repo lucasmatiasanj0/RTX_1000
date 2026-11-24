@@ -112,22 +112,50 @@ void XPadStrip::setRolling (int zone)
     }
 }
 
-void XPadStrip::touchAt (int x)
+int XPadStrip::zoneAt (int x) const
 {
-    const int zone = juce::jlimit (0, fx::XPadFx::kNumDivisions - 1, x * fx::XPadFx::kNumDivisions / std::max (1, getWidth()));
-    if (zone != held)
+    return juce::jlimit (0, fx::XPadFx::kNumDivisions - 1, x * fx::XPadFx::kNumDivisions / std::max (1, getWidth()));
+}
+
+void XPadStrip::setHeld (int zone)
+{
+    if (zone == held)
+        return;
+    held = zone;
+    if (onTouch) onTouch (held);
+    repaint();
+}
+
+void XPadStrip::setLatch (bool shouldLatch)
+{
+    if (shouldLatch != latch)
     {
-        held = zone;
-        if (onTouch) onTouch (held);
-        repaint();
+        latch = shouldLatch;
+        stop(); // switching modes never leaves a roll running
     }
+}
+
+void XPadStrip::toggleZone (int zone) { setHeld (zone == held ? -1 : zone); }
+void XPadStrip::stop() { setHeld (-1); }
+
+void XPadStrip::mouseDown (const juce::MouseEvent& e)
+{
+    if (latch)
+        toggleZone (zoneAt (e.x));
+    else
+        setHeld (zoneAt (e.x));
+}
+
+void XPadStrip::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! latch)
+        setHeld (zoneAt (e.x));
 }
 
 void XPadStrip::mouseUp (const juce::MouseEvent&)
 {
-    held = -1;
-    if (onTouch) onTouch (-1);
-    repaint();
+    if (! latch)
+        setHeld (-1);
 }
 
 void XPadStrip::paint (juce::Graphics& g)
@@ -171,6 +199,13 @@ RtxAudioProcessorEditor::RtxAudioProcessorEditor (RtxAudioProcessor& p)
     tapButton.setTooltip ("Tap tempo (T or Space)");
     tapButton.onClick = [this] { tap(); };
     addAndMakeVisible (tapButton);
+
+    linkButton.setClickingTogglesState (true);
+    linkButton.setTooltip ("Follow rekordbox's BPM and beat via Ableton Link (press LINK in rekordbox too)");
+    addAndMakeVisible (linkButton);
+    linkOffsetSlider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 56, 24);
+    linkOffsetSlider.setTooltip ("Link sync offset: if the X-Pad hits land early, raise it; if late, lower it");
+    addAndMakeVisible (linkOffsetSlider);
 
     mixKnob.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 70, 20);
     addAndMakeVisible (mixKnob);
@@ -269,11 +304,15 @@ RtxAudioProcessorEditor::RtxAudioProcessorEditor (RtxAudioProcessor& p)
     xpadOnButton.setTooltip ("X-Pad FX on/off (X)");
     xpadQuantizeButton.setClickingTogglesState (true);
     xpadQuantizeButton.setTooltip ("On: rolls start on the next beat-grid line. Off: they start at the touch.");
+    xpadLatchButton.setClickingTogglesState (true);
+    xpadLatchButton.setTooltip ("On: click a zone to start, click it again to stop. Off: rolls only while held.");
     addAndMakeVisible (xpadOnButton);
     addAndMakeVisible (xpadQuantizeButton);
+    addAndMakeVisible (xpadLatchButton);
     addAndMakeVisible (xpadSourceBox);
 
-    xpadStrip.setTooltip ("Hold to roll, locked to the beat. Left = 1/1, right = 1/16. Keys 6 7 8 9 0 hold the same zones.");
+    xpadStrip.setTooltip ("Rolls locked to the beat. Left = 1/1, right = 1/16. LATCH on: click to start, click again to stop. "
+                          "Keys 6 7 8 9 0 do the same.");
     xpadStrip.onTouch = [this] (int zone) { stripHeld = zone; updateXPadTouch(); };
     addAndMakeVisible (xpadStrip);
 
@@ -332,6 +371,9 @@ RtxAudioProcessorEditor::RtxAudioProcessorEditor (RtxAudioProcessor& p)
 
     xpadOnAttachment       = std::make_unique<ButtonAttachment> (s, ParamIDs::xpadOn, xpadOnButton);
     xpadQuantizeAttachment = std::make_unique<ButtonAttachment> (s, ParamIDs::xpadQuantize, xpadQuantizeButton);
+    xpadLatchAttachment    = std::make_unique<ButtonAttachment> (s, ParamIDs::xpadLatch, xpadLatchButton);
+    xpadLatchButton.onClick = [this] { keyHeld = -1; xpadStrip.setLatch (xpadLatchButton.getToggleState()); };
+    xpadStrip.setLatch (xpadLatchButton.getToggleState());
     xpadSourceAttachment   = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (s, ParamIDs::xpadSource, xpadSourceBox);
     // The four knobs follow the selected sound.
     xpadSourceBox.onChange = [this] { attachSoundKnobs (xpadSourceBox.getSelectedItemIndex()); };
@@ -358,6 +400,8 @@ RtxAudioProcessorEditor::RtxAudioProcessorEditor (RtxAudioProcessor& p)
     limiterAttachment = std::make_unique<ButtonAttachment> (s, ParamIDs::limiterOn, limiterButton);
     mixAttachment     = std::make_unique<SliderAttachment> (s, ParamIDs::mix, mixKnob);
     bpmAttachment     = std::make_unique<SliderAttachment> (s, ParamIDs::bpm, bpmSlider);
+    linkAttachment       = std::make_unique<ButtonAttachment> (s, ParamIDs::linkOn, linkButton);
+    linkOffsetAttachment = std::make_unique<SliderAttachment> (s, ParamIDs::linkOffset, linkOffsetSlider);
 
     setWantsKeyboardFocus (true);
     setResizable (true, true);
@@ -438,8 +482,9 @@ void RtxAudioProcessorEditor::attachSoundKnobs (int source)
 
 void RtxAudioProcessorEditor::doRelease()
 {
-    // The processor clears X-Pad too; drop any keyboard hold so it doesn't restart.
+    // The processor clears X-Pad too; drop any latched zone or keyboard hold so it doesn't restart.
     keyHeld = -1;
+    xpadStrip.stop();
     processor.triggerRelease();
 }
 
@@ -451,8 +496,18 @@ void RtxAudioProcessorEditor::updateXPadTouch()
 
 bool RtxAudioProcessorEditor::keyStateChanged (bool)
 {
-    // Keys 6 7 8 9 0 hold strip zones 1/1 .. 1/16 (the rightmost held key wins).
     constexpr int keys[] = { '6', '7', '8', '9', '0' };
+
+    if (xpadLatchButton.getToggleState())
+    {
+        // Latch mode toggles in keyPressed; here we only notice keys being let go.
+        for (std::size_t z = 0; z < latchKeyDown.size(); ++z)
+            if (! juce::KeyPress::isKeyCurrentlyDown (keys[z]))
+                latchKeyDown[z] = false;
+        return false;
+    }
+
+    // Keys 6 7 8 9 0 hold strip zones 1/1 .. 1/16 (the rightmost held key wins).
     int zone = -1;
     for (int z = 0; z < 5; ++z)
         if (juce::KeyPress::isKeyCurrentlyDown (keys[z]))
@@ -482,7 +537,18 @@ bool RtxAudioProcessorEditor::keyPressed (const juce::KeyPress& key)
     if (c >= '1' && c <= '3') { toggleKill (static_cast<int> (c - '1')); return true; }
     if (c == 'x') { xpadOnButton.triggerClick(); return true; }
     if (c == 'r') { doRelease(); return true; }
-    if ((c >= '6' && c <= '9') || c == '0') return true; // X-Pad hold keys, handled in keyStateChanged
+    if ((c >= '6' && c <= '9') || c == '0')
+    {
+        // Latch: press once to start that zone, again to stop. Hold mode: see keyStateChanged.
+        const int zone = c == '0' ? 4 : static_cast<int> (c - '6');
+        auto& down = latchKeyDown[static_cast<std::size_t> (zone)];
+        if (xpadLatchButton.getToggleState() && ! key.getModifiers().isAnyModifierKeyDown() && ! down)
+        {
+            down = true; // auto-repeat while held does nothing more
+            xpadStrip.toggleZone (zone);
+        }
+        return true;
+    }
     if (key == juce::KeyPress::rightKey) { nudgeScene (0.05f); return true; }
     if (key == juce::KeyPress::leftKey)  { nudgeScene (-0.05f); return true; }
     if (key == juce::KeyPress::escapeKey)
@@ -553,7 +619,15 @@ void RtxAudioProcessorEditor::timerCallback()
     processor.resetPeaks();
 
     const float limiterGr = juce::Decibels::gainToDecibels (engine.getLimiterGain());
-    statusLabel.setText (describeLatency()
+    juce::String linkText;
+   #if RTX_WITH_LINK
+    if (processor.isLinkFollowing())
+        linkText = " | LINK: following " + juce::String (engine.getDisplayedBpm(), 1) + " BPM";
+    else if (processor.isLinkEnabled())
+        linkText = processor.getLinkPeers() > 0 ? " | LINK: connected, starting" : " | LINK: waiting for rekordbox";
+   #endif
+
+    statusLabel.setText (describeLatency() + linkText
                              + " | CPU " + juce::String (juce::roundToInt (processor.getCpuLoad() * 100.0f)) + " %"
                              + (limiterGr < -0.05f ? " | limiting " + juce::String (limiterGr, 1) + " dB" : juce::String())
                              + (engine.isFullyBypassed() ? " | TRUE BYPASS" : ""),
@@ -636,8 +710,11 @@ void RtxAudioProcessorEditor::resized()
     { return bounds.getProportion (juce::Rectangle<float> (x, y, w, h)); };
 
     // Header controls
-    fxOnButton.setBounds (prop (0.30f, 0.025f, 0.10f, 0.065f));
-    limiterButton.setBounds (prop (0.41f, 0.025f, 0.10f, 0.065f));
+    linkButton.setBounds (prop (0.16f, 0.025f, 0.065f, 0.065f));
+    linkOffsetSlider.setBounds (prop (0.23f, 0.025f, 0.11f, 0.065f));
+    linkOffsetSlider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, juce::roundToInt (56 * scale), juce::roundToInt (24 * scale));
+    fxOnButton.setBounds (prop (0.35f, 0.025f, 0.08f, 0.065f));
+    limiterButton.setBounds (prop (0.44f, 0.025f, 0.08f, 0.065f));
     bpmLabel.setBounds (prop (0.53f, 0.025f, 0.05f, 0.065f));
     bpmSlider.setBounds (prop (0.58f, 0.025f, 0.20f, 0.065f));
     tapButton.setBounds (prop (0.82f, 0.025f, 0.08f, 0.065f));
@@ -751,8 +828,10 @@ void RtxAudioProcessorEditor::resized()
         auto left = xp.removeFromLeft (juce::roundToInt (xp.getWidth() * 0.20f));
         left.removeFromTop (juce::roundToInt (18 * scale)); // panel title
         auto buttons = left.removeFromTop (rowH);
-        xpadOnButton.setBounds (buttons.removeFromLeft (buttons.getWidth() / 3).reduced (2, 0));
-        xpadQuantizeButton.setBounds (buttons.reduced (2, 0));
+        const int bw = buttons.getWidth();
+        xpadOnButton.setBounds (buttons.removeFromLeft (bw / 5).reduced (2, 0));
+        xpadQuantizeButton.setBounds (buttons.removeFromLeft (bw * 9 / 20).reduced (2, 0));
+        xpadLatchButton.setBounds (buttons.reduced (2, 0));
         left.removeFromTop (juce::roundToInt (6 * scale));
         xpadSourceBox.setBounds (left.removeFromTop (rowH).reduced (2, 0));
 

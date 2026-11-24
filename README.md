@@ -80,5 +80,5 @@ cmake --build build-tests
 | I | Isolate FX on / off |
 | 1 / 2 / 3 | Kill / restore LOW / MID / HI |
 | X | X-Pad FX on / off |
-| Hold 6 / 7 / 8 / 9 / 0 | X-Pad roll at 1/1, 1/2, 1/4, 1/8, 1/16 beat (like holding the strip) |
+| 6 / 7 / 8 / 9 / 0 | X-Pad roll at 1/1, 1/2, 1/4, 1/8, 1/16 beat. LATCH on (default): press to start, press again to stop. LATCH off: rolls while held |
 | R | RELEASE: play the release effect and clear all other effects |

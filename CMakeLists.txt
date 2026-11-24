@@ -8,6 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(RTX_BUILD_PLUGIN "Build the JUCE Standalone app and VST3 (downloads JUCE)" ON)
 option(RTX_BUILD_TESTS  "Build the DSP unit tests (no JUCE needed)" ON)
+option(RTX_WITH_LINK    "Follow rekordbox's tempo and beat via Ableton Link (downloads Link)" ON)
 set(RTX_ASIO_SDK_DIR "" CACHE PATH "Path to the Steinberg ASIO SDK (folder containing common/iasiodrv.h). Enables ASIO on Windows.")
 
 # ------------------------------------------------------------------ DSP core
@@ -99,4 +100,23 @@ if(RTX_BUILD_PLUGIN)
             juce::juce_recommended_config_flags
             juce::juce_recommended_lto_flags
             juce::juce_recommended_warning_flags)
+
+    # Ableton Link: rekordbox shares its master tempo and beat position over Link,
+    # so the clock follows the track exactly and at once (blueprint section 5.5).
+    # Link is GPLv2+ or Ableton's proprietary licence; see docs/ROADMAP.md.
+    if(RTX_WITH_LINK)
+        FetchContent_Declare(link
+            GIT_REPOSITORY https://github.com/Ableton/link.git
+            GIT_TAG        Link-3.1.5
+            GIT_SHALLOW    ON
+            GIT_SUBMODULES modules/asio-standalone
+            SOURCE_SUBDIR  do-not-add-subdirectory) # only the headers and the config are used
+        FetchContent_MakeAvailable(link)
+        include("${link_SOURCE_DIR}/AbletonLinkConfig.cmake")
+
+        target_sources(RTX1000 PRIVATE src/plugin/LinkSync.cpp)
+        target_compile_definitions(RTX1000 PUBLIC RTX_WITH_LINK=1)
+        target_link_libraries(RTX1000 PRIVATE Ableton::Link)
+        message(STATUS "RTX-1000: Ableton Link enabled")
+    endif()
 endif()

@@ -398,6 +398,13 @@ void XPadFx::process (float* const* channels, int numChannels, int numSamples, c
     {
         const double beatNow = beat0 + static_cast<double> (i) / spb;
 
+        // An external clock (Link) can jump when the DJ seeks or loads a track:
+        // carry on from the next grid line instead of firing a burst to catch up
+        // (or a double hit right after the last one).
+        if (rolling && source != beatRepeat
+            && (beatNow - nextHitBeat > div || nextHitBeat - beatNow > 2.0 * div))
+            nextHitBeat = (std::floor (beatNow / div + kBeatEpsilon) + 1.0) * div;
+
         if (rolling && beatNow >= nextHitBeat - kBeatEpsilon)
         {
             if (source == beatRepeat)

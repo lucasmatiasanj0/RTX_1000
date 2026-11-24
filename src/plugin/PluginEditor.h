@@ -33,22 +33,32 @@ private:
 
 /**
  * The X-Pad touch strip: five zones, 1/1 on the left to 1/16 on the right.
- * Press and hold (or drag across) to roll; release to stop.
+ *   Latch on  (default): click a zone to start rolling, click it again to stop;
+ *                        clicking another zone switches the speed.
+ *   Latch off          : roll only while the mouse is held (drag to change speed).
  */
 class XPadStrip final : public juce::Component,
                         public juce::SettableTooltipClient
 {
 public:
-    std::function<void (int)> onTouch; // zone index while held, -1 on release
+    std::function<void (int)> onTouch; // active zone, or -1 when stopped
 
     void setRolling (int zone);
+    void setLatch (bool shouldLatch);
+    /** Latch mode: start this zone, or stop it if it is the one already running. */
+    void toggleZone (int zone);
+    /** Stop whatever is held or latched (e.g. on RELEASE). */
+    void stop();
+
     void paint (juce::Graphics&) override;
-    void mouseDown (const juce::MouseEvent& e) override { touchAt (e.x); }
-    void mouseDrag (const juce::MouseEvent& e) override { touchAt (e.x); }
+    void mouseDown (const juce::MouseEvent& e) override;
+    void mouseDrag (const juce::MouseEvent& e) override;
     void mouseUp (const juce::MouseEvent&) override;
 
 private:
-    void touchAt (int x);
+    int zoneAt (int x) const;
+    void setHeld (int zone);
+    bool latch = true;
     int held = -1, rolling = -1;
 };
 
@@ -80,6 +90,8 @@ private:
     juce::TextButton fxOnButton { "FX ON" };
     juce::TextButton limiterButton { "LIMITER" };
     juce::TextButton tapButton { "TAP" };
+    juce::TextButton linkButton { "LINK" };
+    juce::Slider linkOffsetSlider { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
     juce::Slider mixKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow };
     juce::Slider bpmSlider { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
     juce::Label mixLabel { {}, "MASTER WET / DRY" }, bpmLabel { {}, "BPM" };
@@ -102,12 +114,13 @@ private:
     void toggleKill (int band);
 
     // X-Pad FX
-    juce::TextButton xpadOnButton { "ON" }, xpadQuantizeButton { "QUANTIZE" };
+    juce::TextButton xpadOnButton { "ON" }, xpadQuantizeButton { "QUANTIZE" }, xpadLatchButton { "LATCH" };
     juce::ComboBox xpadSourceBox;
     XPadStrip xpadStrip;
     std::array<juce::Slider, 4> xpadKnobs;      // level, pitch, decay, filter of the selected sound
     std::array<juce::Label, 4> xpadKnobLabels;
     int stripHeld = -1, keyHeld = -1;
+    std::array<bool, 5> latchKeyDown {}; // ignores key auto-repeat in latch mode
     void updateXPadTouch();
     void attachSoundKnobs (int source);
 
@@ -123,7 +136,8 @@ private:
     PeakMeter inMeter, outMeter;
     juce::Label inLabel { {}, "IN" }, outLabel { {}, "OUT" };
 
-    std::unique_ptr<ButtonAttachment> fxOnAttachment, limiterAttachment;
+    std::unique_ptr<ButtonAttachment> fxOnAttachment, limiterAttachment, linkAttachment;
+    std::unique_ptr<SliderAttachment> linkOffsetAttachment;
     std::unique_ptr<SliderAttachment> mixAttachment, bpmAttachment, sceneAttachment;
     std::unique_ptr<ButtonAttachment> sceneOnAttachment, isoOnAttachment;
     std::array<std::unique_ptr<SliderAttachment>, 3> isoKnobAttachments;
@@ -131,7 +145,7 @@ private:
     std::unique_ptr<SliderAttachment> isoAmountAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> isoFxAttachment, isoDivAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> buildAttachment, breakAttachment, lengthAttachment;
-    std::unique_ptr<ButtonAttachment> xpadOnAttachment, xpadQuantizeAttachment;
+    std::unique_ptr<ButtonAttachment> xpadOnAttachment, xpadQuantizeAttachment, xpadLatchAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> xpadSourceAttachment;
     std::array<std::unique_ptr<SliderAttachment>, 4> xpadKnobAttachments;
     std::unique_ptr<ButtonAttachment> releaseOnAttachment;
