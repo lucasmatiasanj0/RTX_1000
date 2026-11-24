@@ -45,12 +45,16 @@ Output:
 
 The Steinberg ASIO SDK is not in the repo. To enable ASIO:
 
-1. Download the SDK from Steinberg.
+1. Download the SDK from Steinberg (https://www.steinberg.net/asiosdk) and unzip
+   its `ASIOSDK` folder to `third_party/asiosdk` (git-ignored, so it is never committed).
 2. Point CMake at it:
 
 ```bat
-cmake -S . -B build -A x64 -DRTX_ASIO_SDK_DIR=C:/path/to/asiosdk
+cmake -S . -B build -A x64 -DRTX_ASIO_SDK_DIR=%CD%/third_party/asiosdk
 ```
+
+The SDK is dual-licensed (Steinberg ASIO licence or GPLv3); pick one before
+distributing builds.
 
 Without it the app uses WASAPI.
 

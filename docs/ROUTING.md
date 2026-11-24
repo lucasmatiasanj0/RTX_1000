@@ -1,46 +1,67 @@
 # Audio routing with rekordbox (Windows)
 
-rekordbox does not load third-party plug-ins, so the RTX-1000 standalone app sits
-**between rekordbox's output and the DDJ-FLX4 sound card**:
+rekordbox does not load third-party plug-ins, so the RTX-1000 standalone app has
+to sit **between rekordbox's output and the DDJ-FLX4 sound card**.
+
+ASIO normally lets one app open only one driver, and RTX-1000 needs rekordbox's
+audio in *and* the FLX4 out. The chosen route uses **Voicemeeter Banana**
+(VB-Audio, donationware) as the hub, and its **Insert** ASIO driver as the one
+device RTX-1000 opens:
 
 ```
-rekordbox ──► virtual ASIO / loopback device ──► RTX-1000.exe ──► DDJ-FLX4 ASIO driver
-             (master 1/2, cue 3/4)              (processes master) (master out, headphones)
+rekordbox ──► Voicemeeter Input (VAIO) ──► Insert ──► RTX-1000.exe ──► back into Voicemeeter ──► A1 = DDJ-FLX4
+                                         (Voicemeeter Insert Virtual ASIO, one ASIO device)
 ```
 
-## Setup
+## One-time installs
 
-1. **Install a low-latency virtual device.** Candidates to evaluate (step 3 of the
-   action plan): VB-Audio Voicemeeter (its ASIO-capable virtual inputs) or VB-Cable,
-   or a dedicated ASIO loopback driver.
-2. **rekordbox → Preferences → Audio:** set the output to the virtual device.
-   Master on channels 1/2; headphone cue on 3/4 if the device has four channels.
-3. **RTX-1000 → Options → Audio/MIDI Settings:** input = the virtual device,
-   output = the DDJ-FLX4 ASIO driver. Choose the device sample rate (44.1 or 48 kHz)
-   and a buffer of 64–128 samples.
-4. Check the status line at the bottom of the app: driver type, sample rate,
-   buffer size and the driver-reported round-trip latency.
+1. **DDJ-FLX4 audio driver** (AlphaTheta/Pioneer DJ, free). Their site blocks
+   automated downloads, so get it in a browser:
+   pioneerdj.com → Support → Software → DDJ-FLX4 → Drivers → Windows.
+   This also gives rekordbox and Voicemeeter a proper low-latency driver for the
+   FLX4 (today it runs on Windows' generic USB audio driver).
+2. **Voicemeeter Banana** (VB-Audio). Restart Windows after installing; its
+   virtual drivers only appear after a restart.
+3. **RTX-1000 built with ASIO.** The Steinberg ASIO SDK goes in
+   `third_party/asiosdk` (git-ignored, never committed) and the build is
+   configured with `-DRTX_ASIO_SDK_DIR=<that folder>`. See the README.
+
+## Wiring it up
+
+1. **Voicemeeter Banana:** set hardware output **A1** to the DDJ-FLX4 (its ASIO
+   driver once installed; until then the WDM/KS "DDJ-FLX4" device).
+2. **rekordbox → Preferences → Audio:** output to **Voicemeeter Input (VAIO)**.
+   *To verify:* with the FLX4 connected in Performance mode rekordbox may want to
+   use the controller's own audio; if it won't offer other outputs, we revisit.
+3. **Voicemeeter → Menu → System Settings / Options → Patch Insert:** enable insert
+   on the Voicemeeter Input (VAIO) strip's left/right channels. In Banana those are
+   insert channels **7 and 8** (hardware inputs use 1–6); check the numbers in
+   that panel.
+4. **RTX-1000 → Options → Audio/MIDI Settings:** type **ASIO**, device
+   **Voicemeeter Insert Virtual ASIO**, input and output channels **7 + 8**,
+   buffer as small as plays without dropouts (start at 128, try 64).
+5. Play a track. RTX-1000's IN meter should move; FX ON / OFF should be audible
+   in the FLX4's master and headphones. The status line shows driver, rate,
+   buffer and the driver-reported round-trip latency.
 
 The app turns off JUCE's default "mute audio input" safety on start-up, because
 the input is the music. Don't route a live microphone into it.
 
-## Latency budget (target: under 10 ms round trip)
+## Latency (target: under 10 ms round trip)
 
-| Stage | Typical |
+| Setup on the dev laptop | Reported round trip |
 |---|---|
-| rekordbox → virtual device | one virtual-device buffer |
-| RTX-1000 processing | 0 samples added (no look-ahead) + one audio buffer |
-| RTX-1000 → FLX4 driver | FLX4 driver output latency |
+| Windows Audio (WASAPI shared), 48 kHz, 480-sample buffer, no routing | 20 ms |
+| Voicemeeter Insert ASIO | to measure |
 
-At 48 kHz, one 64-sample buffer is 1.33 ms and one 128-sample buffer is 2.67 ms.
-We'll measure the real total in step 3 with a loopback cable and record it here.
+Driver-reported figures leave out rekordbox's own buffer and Voicemeeter's
+buffering; a loopback measurement (cable from FLX4 out to an input) gives the
+real total and goes here once done.
 
-## Two devices and clock drift
+## Two devices and clock drift (fallback)
 
-If ASIO can't open the virtual input and the FLX4 output as one device (normal
-ASIO allows only one driver per process), step 3 adds a multi-device fallback:
-the input arrives from a second device through a lock-free FIFO, and a
-sample-rate converter runs **only** when the two clocks actually differ. The UI
-says when it's active, because it breaks the bit-identical guarantee.
+If the Voicemeeter route doesn't work out, the alternative is a two-device mode
+in RTX-1000 (virtual cable in, FLX4 ASIO out) with a lock-free FIFO and a
+sample-rate converter that runs only when the two clocks differ.
 
-> Status: not implemented yet. Today the app opens one device for input and output.
+> Status: not implemented; only needed if the Voicemeeter route fails.
