@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FxSection.h"
+#include "../dsp/BeatPhaseMeter.h"
 #include "../dsp/Clock.h"
 #include "../dsp/SmoothedValue.h"
 #include "../dsp/SoftLimiter.h"
@@ -45,6 +46,16 @@ public:
     float getLimiterGain() const noexcept { return limiterGainDisplay.load (std::memory_order_relaxed); }
     double getDisplayedBeatPosition() const noexcept { return displayedBeat.load (std::memory_order_relaxed); }
 
+    // AUTO SYNC (any thread): measure where the music's kicks sit against our grid.
+    enum class PhaseMeasure : int { idle = 0, measuring = 1, done = 2, failed = 3 };
+    void requestPhaseMeasure() noexcept { phaseRequest.store (true, std::memory_order_relaxed); }
+    PhaseMeasure getPhaseMeasureState() const noexcept { return static_cast<PhaseMeasure> (measureState.load (std::memory_order_acquire)); }
+    /** Kicks relative to the grid in beats (-0.5 .. 0.5; positive = after our lines). Valid when done. */
+    double getMeasuredPhase() const noexcept { return measuredPhase.load (std::memory_order_relaxed); }
+    double getMeasuredConfidence() const noexcept { return measuredConfidence.load (std::memory_order_relaxed); }
+    /** Shift the internal clock's phase by this many beats at the next block (manual / tap clock). */
+    void requestNudge (double beats) noexcept { pendingNudge.store (beats, std::memory_order_relaxed); }
+
     /**
      * Process in place. When fully bypassed the buffer is left untouched, so the
      * output is bit-identical to the input (true bypass).
@@ -79,6 +90,13 @@ private:
     std::atomic<double> displayedBpm { 128.0 };
     std::atomic<float> limiterGainDisplay { 1.0f };
     std::atomic<double> displayedBeat { 0.0 };
+
+    dsp::BeatPhaseMeter phaseMeter;
+    std::vector<float> monoScratch;
+    std::atomic<bool> phaseRequest { false };
+    std::atomic<int> measureState { 0 };
+    std::atomic<double> measuredPhase { 0.0 }, measuredConfidence { 0.0 };
+    std::atomic<double> pendingNudge { 0.0 };
 };
 
 } // namespace rtx

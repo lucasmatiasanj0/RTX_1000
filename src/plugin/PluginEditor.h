@@ -91,6 +91,12 @@ private:
     juce::TextButton limiterButton { "LIMITER" };
     juce::TextButton tapButton { "TAP" };
     juce::TextButton linkButton { "LINK" };
+    juce::TextButton autoSyncButton { "AUTO" };
+    bool autoSyncRunning = false;
+    juce::String syncMessage;
+    juce::uint32 syncMessageUntil = 0;
+    void startAutoSync();
+    void updateAutoSync();
     juce::Slider linkOffsetSlider { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
     juce::Slider mixKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow };
     juce::Slider bpmSlider { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };

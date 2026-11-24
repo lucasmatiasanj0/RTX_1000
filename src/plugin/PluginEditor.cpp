@@ -206,6 +206,9 @@ RtxAudioProcessorEditor::RtxAudioProcessorEditor (RtxAudioProcessor& p)
     linkOffsetSlider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 56, 24);
     linkOffsetSlider.setTooltip ("Link sync offset: if the X-Pad hits land early, raise it; if late, lower it");
     addAndMakeVisible (linkOffsetSlider);
+    autoSyncButton.setTooltip ("AUTO SYNC (A): listens to the kick drum for a few beats and lines the beat grid up with it");
+    autoSyncButton.onClick = [this] { startAutoSync(); };
+    addAndMakeVisible (autoSyncButton);
 
     mixKnob.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 70, 20);
     addAndMakeVisible (mixKnob);
@@ -480,6 +483,56 @@ void RtxAudioProcessorEditor::attachSoundKnobs (int source)
     xpadKnobAttachments[3] = std::make_unique<SliderAttachment> (s, ParamIDs::xpadFilter[i], xpadKnobs[3]);
 }
 
+void RtxAudioProcessorEditor::startAutoSync()
+{
+    processor.getEngine().requestPhaseMeasure();
+    autoSyncRunning = true;
+    syncMessage = "SYNC: listening for the kick...";
+    syncMessageUntil = juce::Time::getMillisecondCounter() + 60000;
+}
+
+void RtxAudioProcessorEditor::updateAutoSync()
+{
+    if (! autoSyncRunning)
+        return;
+
+    auto& engine = processor.getEngine();
+    const auto state = engine.getPhaseMeasureState();
+    if (state == Engine::PhaseMeasure::measuring || state == Engine::PhaseMeasure::idle)
+        return;
+
+    autoSyncRunning = false;
+    syncMessageUntil = juce::Time::getMillisecondCounter() + 8000;
+
+    if (state == Engine::PhaseMeasure::failed)
+    {
+        syncMessage = "SYNC: no steady kick found - try again on a part with a clear four-on-the-floor kick";
+        return;
+    }
+
+    const double phase = engine.getMeasuredPhase();       // kicks after our lines, in beats
+    const double beatMs = 60000.0 / std::max (engine.getDisplayedBpm(), 1.0);
+    const double shiftMs = phase * beatMs;
+
+    if (processor.isLinkFollowing())
+    {
+        // Link: move our grid later by the measured amount via the sync offset.
+        if (auto* p = processor.getState().getParameter (ParamIDs::linkOffset))
+        {
+            const auto current = processor.getState().getRawParameterValue (ParamIDs::linkOffset)->load();
+            const auto wanted = juce::jlimit (-250.0f, 250.0f, current + static_cast<float> (shiftMs));
+            p->setValueNotifyingHost (p->convertTo0to1 (wanted));
+            syncMessage = "SYNC: grid moved " + juce::String (juce::roundToInt (shiftMs)) + " ms (offset now "
+                        + juce::String (juce::roundToInt (wanted)) + " ms)";
+        }
+    }
+    else
+    {
+        engine.requestNudge (-phase);
+        syncMessage = "SYNC: grid moved " + juce::String (juce::roundToInt (shiftMs)) + " ms onto the kick";
+    }
+}
+
 void RtxAudioProcessorEditor::doRelease()
 {
     // The processor clears X-Pad too; drop any latched zone or keyboard hold so it doesn't restart.
@@ -537,6 +590,7 @@ bool RtxAudioProcessorEditor::keyPressed (const juce::KeyPress& key)
     if (c >= '1' && c <= '3') { toggleKill (static_cast<int> (c - '1')); return true; }
     if (c == 'x') { xpadOnButton.triggerClick(); return true; }
     if (c == 'r') { doRelease(); return true; }
+    if (c == 'a') { startAutoSync(); return true; }
     if ((c >= '6' && c <= '9') || c == '0')
     {
         // Latch: press once to start that zone, again to stop. Hold mode: see keyStateChanged.
@@ -619,6 +673,9 @@ void RtxAudioProcessorEditor::timerCallback()
     processor.resetPeaks();
 
     const float limiterGr = juce::Decibels::gainToDecibels (engine.getLimiterGain());
+    updateAutoSync();
+    autoSyncButton.setToggleState (autoSyncRunning, juce::dontSendNotification);
+
     juce::String linkText;
    #if RTX_WITH_LINK
     if (processor.isLinkFollowing())
@@ -626,6 +683,9 @@ void RtxAudioProcessorEditor::timerCallback()
     else if (processor.isLinkEnabled())
         linkText = processor.getLinkPeers() > 0 ? " | LINK: connected, starting" : " | LINK: waiting for rekordbox";
    #endif
+
+    if (juce::Time::getMillisecondCounter() < syncMessageUntil)
+        linkText += " | " + syncMessage;
 
     statusLabel.setText (describeLatency() + linkText
                              + " | CPU " + juce::String (juce::roundToInt (processor.getCpuLoad() * 100.0f)) + " %"
@@ -710,9 +770,10 @@ void RtxAudioProcessorEditor::resized()
     { return bounds.getProportion (juce::Rectangle<float> (x, y, w, h)); };
 
     // Header controls
-    linkButton.setBounds (prop (0.16f, 0.025f, 0.065f, 0.065f));
-    linkOffsetSlider.setBounds (prop (0.23f, 0.025f, 0.11f, 0.065f));
-    linkOffsetSlider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, juce::roundToInt (56 * scale), juce::roundToInt (24 * scale));
+    linkButton.setBounds (prop (0.155f, 0.025f, 0.055f, 0.065f));
+    linkOffsetSlider.setBounds (prop (0.213f, 0.025f, 0.075f, 0.065f));
+    autoSyncButton.setBounds (prop (0.291f, 0.025f, 0.055f, 0.065f));
+    linkOffsetSlider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, juce::roundToInt (46 * scale), juce::roundToInt (24 * scale));
     fxOnButton.setBounds (prop (0.35f, 0.025f, 0.08f, 0.065f));
     limiterButton.setBounds (prop (0.44f, 0.025f, 0.08f, 0.065f));
     bpmLabel.setBounds (prop (0.53f, 0.025f, 0.05f, 0.065f));

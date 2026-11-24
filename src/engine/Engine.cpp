@@ -22,6 +22,10 @@ void Engine::prepare (double newSampleRate, int maxBlockSize, int numChannels)
     dryBuffers.assign (static_cast<std::size_t> (preparedChannels),
                        std::vector<float> (static_cast<std::size_t> (maxBlockSize), 0.0f));
 
+    phaseMeter.prepare (sampleRate);
+    monoScratch.assign (static_cast<std::size_t> (std::max (maxBlockSize, 1)), 0.0f);
+    measureState.store (static_cast<int> (PhaseMeasure::idle), std::memory_order_release);
+
     for (auto& s : sections)
         s->prepare (sampleRate, maxBlockSize, preparedChannels);
 
@@ -78,6 +82,15 @@ void Engine::process (float* const* channels, int numChannels, int numSamples) n
         clock.tap (0);
     displayedBpm.store (clock.getBpm(), std::memory_order_relaxed);
 
+    if (const double nudge = pendingNudge.exchange (0.0, std::memory_order_relaxed); nudge != 0.0)
+        clock.nudge (nudge);
+
+    if (phaseRequest.exchange (false, std::memory_order_relaxed))
+    {
+        phaseMeter.start();
+        measureState.store (static_cast<int> (PhaseMeasure::measuring), std::memory_order_release);
+    }
+
     const int numCh = std::min ({ numChannels, preparedChannels, kMaxChannels });
 
     // Hosts may exceed the announced block size; split rather than drop processing.
@@ -95,6 +108,28 @@ void Engine::process (float* const* channels, int numChannels, int numSamples) n
 
 void Engine::processChunk (float* const* channels, int numCh, int numSamples) noexcept
 {
+    // AUTO SYNC listens to the dry input (also while bypassed).
+    if (phaseMeter.getState() == dsp::BeatPhaseMeter::State::measuring && numCh > 0)
+    {
+        for (int i = 0; i < numSamples; ++i)
+        {
+            float sum = 0.0f;
+            for (int ch = 0; ch < numCh; ++ch)
+                sum += channels[ch][i];
+            monoScratch[static_cast<std::size_t> (i)] = sum / static_cast<float> (numCh);
+        }
+        phaseMeter.process (monoScratch.data(), numSamples, clock.getBeatPosition(), clock.samplesPerBeat());
+
+        if (phaseMeter.getState() != dsp::BeatPhaseMeter::State::measuring)
+        {
+            measuredPhase.store (phaseMeter.getPhase(), std::memory_order_relaxed);
+            measuredConfidence.store (phaseMeter.getConfidence(), std::memory_order_relaxed);
+            measureState.store (static_cast<int> (phaseMeter.getState() == dsp::BeatPhaseMeter::State::done
+                                                      ? PhaseMeasure::done : PhaseMeasure::failed),
+                                std::memory_order_release);
+        }
+    }
+
     if (isFullyBypassed() || numCh <= 0 || maxBlock <= 0)
     {
         // True bypass: do not touch a single sample. Keep the smoothers and clock in step.

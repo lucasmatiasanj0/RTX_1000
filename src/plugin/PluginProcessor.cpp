@@ -136,7 +136,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout RtxAudioProcessor::createLay
                                                            [] (float v, int) { return String (v, 1); })));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::linkOn, 1 }, "Link", true));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::linkOffset, 1 }, "Link Sync Offset",
-                                                       NormalisableRange<float> (-100.0f, 100.0f, 1.0f), 0.0f,
+                                                       NormalisableRange<float> (-250.0f, 250.0f, 1.0f), 0.0f,
                                                        AudioParameterFloatAttributes().withLabel ("ms").withStringFromValueFunction (
                                                            [] (float v, int) { return (v > 0.0f ? "+" : "") + String (roundToInt (v)) + " ms"; })));
 
