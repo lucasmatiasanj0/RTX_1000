@@ -3,6 +3,7 @@
 #include "Biquad.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <vector>
@@ -81,6 +82,7 @@ public:
         jumpCandidate = 0.0;
         jumpCount = 0;
         kickLevel = 0.0;
+        clearHistory();
         energyLow = energyHigh = 0.0;
         prevLow = prevHigh = std::log (kEnergyFloor);
         stage = Stage::idle;
@@ -130,6 +132,9 @@ private:
     static constexpr double kFollowRange = 0.04;   // +/-4%: a tempo fader move
     static constexpr double kKeepRatio = 0.5;
     static constexpr int kJumpAnalyses = 6;        // ~6 s of agreeing evidence for a big jump
+    static constexpr int kHistory = 5;             // median of the last 5 readings (~5 s)
+    static constexpr double kDeadband = 0.02;      // BPM: smaller median changes are ignored
+    static constexpr double kFastFollow = 0.3;     // BPM: a bigger change is a fader move, followed at once
 
     void pushFrame() noexcept
     {
@@ -313,12 +318,30 @@ private:
 
         if (localScore > 0.0 && localScore >= kKeepRatio * globalScore)
         {
-            if (std::fabs (local - bpm) >= 0.005)
-            {
-                bpm = local; // tempo fader move (or a refinement)
-                newEstimate = true;
-            }
             jumpCount = 0;
+
+            // A clear move (well above the reading-to-reading noise): the DJ moved the
+            // tempo fader, follow at once.
+            if (std::fabs (local - bpm) > kFastFollow)
+            {
+                bpm = local;
+                newEstimate = true;
+                clearHistory();
+                return;
+            }
+
+            // Otherwise steady: use the median of the last readings, and only move when
+            // it differs by at least the deadband, so the tempo doesn't wobble.
+            pushHistory (local);
+            if (historyCount >= 3)
+            {
+                const double med = historyMedian();
+                if (std::fabs (med - bpm) >= kDeadband)
+                {
+                    bpm = std::round (med * 100.0) / 100.0;
+                    newEstimate = true;
+                }
+            }
             return;
         }
 
@@ -335,7 +358,26 @@ private:
             bpm = globalBest;
             newEstimate = true;
             jumpCount = 0;
+            clearHistory();
         }
+    }
+
+    void clearHistory() noexcept { historyCount = 0; historyNext = 0; }
+
+    void pushHistory (double value) noexcept
+    {
+        history[static_cast<std::size_t> (historyNext)] = value;
+        historyNext = (historyNext + 1) % kHistory;
+        historyCount = std::min (historyCount + 1, kHistory);
+    }
+
+    double historyMedian() const noexcept
+    {
+        std::array<double, kHistory> sorted {};
+        std::copy (history.begin(), history.begin() + historyCount, sorted.begin());
+        std::sort (sorted.begin(), sorted.begin() + historyCount);
+        return historyCount % 2 == 1 ? sorted[static_cast<std::size_t> (historyCount / 2)]
+                                     : 0.5 * (sorted[static_cast<std::size_t> (historyCount / 2 - 1)] + sorted[static_cast<std::size_t> (historyCount / 2)]);
     }
 
     void accept (double estimate) noexcept
@@ -376,6 +418,8 @@ private:
     double bpm = 0.0, candidate = 0.0, confidence = 0.0, onsetLevel = 0.0, kickLevel = 0.0;
     double jumpCandidate = 0.0;
     int jumpCount = 0;
+    std::array<double, kHistory> history {};
+    int historyCount = 0, historyNext = 0;
     int agree = 0;
     bool locked = false, newEstimate = false;
 };

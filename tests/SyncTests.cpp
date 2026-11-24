@@ -177,6 +177,26 @@ std::vector<double> tempoPerSecond (const std::vector<float>& x)
 }
 } // namespace
 
+RTX_TEST (tempo_tracker_steady_tempo_varies_at_most_003_bpm)
+{
+    // After locking, a steady track's tempo may vary by at most 0.03 BPM (and stay within 0.05 of the truth).
+    auto check = [] (const std::vector<double>& t, double truth, const char* name)
+    {
+        double lo = 1e9, hi = -1e9;
+        for (std::size_t s = 12; s < t.size(); ++s) { lo = std::min (lo, t[s]); hi = std::max (hi, t[s]); }
+        const bool ok = hi - lo <= 0.0301 && std::fabs (lo - truth) <= 0.05 && std::fabs (hi - truth) <= 0.05;
+        if (! ok)
+            std::printf ("    %s: min %.3f max %.3f (spread %.3f)\n", name, lo, hi, hi - lo);
+        RTX_CHECK (ok);
+    };
+
+    for (double bpm : { 98.0, 122.0, 126.0, 128.0, 130.0, 132.5, 140.0, 174.0 })
+        check (tempoPerSecond (danceLoop ([bpm] (double) { return bpm; }, 40.0, 0.0)), bpm, "steady loop");
+
+    const auto beat = [] (double s) { return danceLoop ([] (double) { return 130.0; }, s, 0.0); };
+    check (tempoPerSecond (concat ({ beat (20.0), vocalSection (16.0, 104.0), beat (10.0) })), 130.0, "130 with vocal part");
+}
+
 RTX_TEST (tempo_tracker_kick_level_separates_beats_from_vocals)
 {
     auto kickLevel = [] (const std::vector<float>& x)
