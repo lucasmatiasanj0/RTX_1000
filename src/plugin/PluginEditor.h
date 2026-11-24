@@ -67,6 +67,17 @@ private:
     juce::TextButton autoBuildButton { "AUTO BUILD" }, autoBreakButton { "AUTO BREAK" };
     juce::ComboBox buildBox, breakBox, lengthBox;
     juce::Label buildLabel { {}, "BUILD UP" }, breakLabel { {}, "BREAK DOWN" }, lengthLabel { {}, "LENGTH" };
+    // Isolate FX
+    juce::TextButton isoOnButton { "ON" };
+    juce::ComboBox isoFxBox, isoDivBox;
+    std::array<juce::Slider, 3> isoKnobs;
+    std::array<juce::TextButton, 3> isoSelectButtons;
+    std::array<juce::Label, 3> isoBandLabels;
+    juce::Slider isoAmountKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow };
+    juce::Label isoAmountLabel { {}, "FX AMOUNT" }, isoDivLabel { {}, "TRANS RATE" };
+    std::array<float, 3> isoPreKillDb { 0.0f, 0.0f, 0.0f };
+    void toggleKill (int band);
+
     void toggleAuto (int direction);
     void nudgeScene (float delta);
     juce::Label statusLabel;
@@ -75,7 +86,11 @@ private:
 
     std::unique_ptr<ButtonAttachment> fxOnAttachment, limiterAttachment;
     std::unique_ptr<SliderAttachment> mixAttachment, bpmAttachment, sceneAttachment;
-    std::unique_ptr<ButtonAttachment> sceneOnAttachment;
+    std::unique_ptr<ButtonAttachment> sceneOnAttachment, isoOnAttachment;
+    std::array<std::unique_ptr<SliderAttachment>, 3> isoKnobAttachments;
+    std::array<std::unique_ptr<ButtonAttachment>, 3> isoSelectAttachments;
+    std::unique_ptr<SliderAttachment> isoAmountAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> isoFxAttachment, isoDivAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> buildAttachment, breakAttachment, lengthAttachment;
 
     float beatFlash = 0.0f;

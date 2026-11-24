@@ -168,6 +168,50 @@ RtxAudioProcessorEditor::RtxAudioProcessorEditor (RtxAudioProcessor& p)
         addAndMakeVisible (l);
     }
 
+    // Isolate FX
+    isoOnButton.setClickingTogglesState (true);
+    isoOnButton.setTooltip ("Isolate FX on/off (I)");
+    addAndMakeVisible (isoOnButton);
+    addAndMakeVisible (isoFxBox);
+    addAndMakeVisible (isoDivBox);
+
+    const char* bandNames[] = { "LOW", "MID", "HI" };
+    for (std::size_t b = 0; b < 3; ++b)
+    {
+        auto& k = isoKnobs[b];
+        k.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        k.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 60, 18);
+        k.setDoubleClickReturnValue (true, 0.0);
+        k.getProperties().set ("bipolar", true); // 0 dB sits at the top (skewed range)
+        k.setTooltip (juce::String (bandNames[b]) + " level: kill to +6 dB. Double-click for 0 dB; key "
+                      + juce::String (static_cast<int> (b) + 1) + " toggles kill.");
+        addAndMakeVisible (k);
+
+        auto& sel = isoSelectButtons[b];
+        sel.setButtonText ("FX");
+        sel.setClickingTogglesState (true);
+        sel.setTooltip (juce::String ("Apply the isolate effect to the ") + bandNames[b] + " band");
+        addAndMakeVisible (sel);
+
+        auto& lab = isoBandLabels[b];
+        lab.setText (bandNames[b], juce::dontSendNotification);
+        lab.setJustificationType (juce::Justification::centred);
+        lab.setBorderSize ({});
+        addAndMakeVisible (lab);
+    }
+
+    isoAmountKnob.getProperties().set ("bipolar", true);
+    isoAmountKnob.setDoubleClickReturnValue (true, 0.0);
+    isoAmountKnob.setTooltip ("Isolate effect amount on the selected bands. Cut/Add: left cuts, right adds. "
+                              "Trans: left inverts the rhythm.");
+    addAndMakeVisible (isoAmountKnob);
+    for (auto* l : { &isoAmountLabel, &isoDivLabel })
+    {
+        l->setJustificationType (juce::Justification::centred);
+        l->setBorderSize ({});
+        addAndMakeVisible (l);
+    }
+
     auto& s = processor.getState();
 
     // ComboBox items must exist before the attachments connect.
@@ -179,6 +223,18 @@ RtxAudioProcessorEditor::RtxAudioProcessorEditor (RtxAudioProcessor& p)
     fill (buildBox, ParamIDs::sceneBuild);
     fill (breakBox, ParamIDs::sceneBreak);
     fill (lengthBox, ParamIDs::sceneLength);
+    fill (isoFxBox, ParamIDs::isoFx);
+    fill (isoDivBox, ParamIDs::isoTransDiv);
+
+    isoOnAttachment     = std::make_unique<ButtonAttachment> (s, ParamIDs::isoOn, isoOnButton);
+    isoAmountAttachment = std::make_unique<SliderAttachment> (s, ParamIDs::isoAmount, isoAmountKnob);
+    isoFxAttachment     = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (s, ParamIDs::isoFx, isoFxBox);
+    isoDivAttachment    = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (s, ParamIDs::isoTransDiv, isoDivBox);
+    for (std::size_t b = 0; b < 3; ++b)
+    {
+        isoKnobAttachments[b]   = std::make_unique<SliderAttachment> (s, ParamIDs::isoLevel[b], isoKnobs[b]);
+        isoSelectAttachments[b] = std::make_unique<ButtonAttachment> (s, ParamIDs::isoSelect[b], isoSelectButtons[b]);
+    }
 
     using ComboAttachment = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
     sceneAttachment   = std::make_unique<SliderAttachment> (s, ParamIDs::sceneDepth, sceneKnob);
@@ -235,6 +291,21 @@ void RtxAudioProcessorEditor::toggleAuto (int direction)
     scene.requestAuto (direction > 0 ? R::build : R::breakDown);
 }
 
+void RtxAudioProcessorEditor::toggleKill (int band)
+{
+    const auto b = static_cast<std::size_t> (band);
+    auto& knob = isoKnobs[b];
+    if (knob.getValue() <= fx::IsolateFx::kKillDb)
+    {
+        knob.setValue (isoPreKillDb[b], juce::sendNotificationSync);
+    }
+    else
+    {
+        isoPreKillDb[b] = static_cast<float> (knob.getValue());
+        knob.setValue (fx::IsolateFx::kKillDb, juce::sendNotificationSync);
+    }
+}
+
 void RtxAudioProcessorEditor::nudgeScene (float delta)
 {
     sceneKnob.setValue (juce::jlimit (-1.0, 1.0, sceneKnob.getValue() + delta), juce::sendNotificationSync);
@@ -247,6 +318,8 @@ bool RtxAudioProcessorEditor::keyPressed (const juce::KeyPress& key)
     if (c == 'b') { toggleAuto (1); return true; }
     if (c == 'n') { toggleAuto (-1); return true; }
     if (c == 's') { sceneOnButton.triggerClick(); return true; }
+    if (c == 'i') { isoOnButton.triggerClick(); return true; }
+    if (c >= '1' && c <= '3') { toggleKill (static_cast<int> (c - '1')); return true; }
     if (key == juce::KeyPress::rightKey) { nudgeScene (0.05f); return true; }
     if (key == juce::KeyPress::leftKey)  { nudgeScene (-0.05f); return true; }
     if (key == juce::KeyPress::escapeKey)
@@ -403,6 +476,46 @@ void RtxAudioProcessorEditor::resized()
     bpmLabel.setBounds (prop (0.53f, 0.025f, 0.05f, 0.065f));
     bpmSlider.setBounds (prop (0.58f, 0.025f, 0.20f, 0.065f));
     tapButton.setBounds (prop (0.82f, 0.025f, 0.08f, 0.065f));
+
+    // Isolate FX panel
+    {
+        auto iso = prop (0.02f, 0.12f, 0.26f, 0.60f).reduced (juce::roundToInt (12 * scale));
+        iso.removeFromTop (juce::roundToInt (16 * scale)); // panel title
+
+        const int rowH = juce::roundToInt (26 * scale);
+        const int labelH = juce::roundToInt (16 * scale);
+        const int gap = juce::roundToInt (6 * scale);
+
+        auto top = iso.removeFromTop (rowH);
+        isoOnButton.setBounds (top.removeFromLeft (top.getWidth() / 3).reduced (2, 0));
+        top.removeFromLeft (gap);
+        isoFxBox.setBounds (top.reduced (2, 0));
+        iso.removeFromTop (gap);
+
+        auto bandLabels = iso.removeFromTop (labelH);
+        auto knobs = iso.removeFromTop (juce::roundToInt (iso.getHeight() * 0.42f));
+        auto selects = iso.removeFromTop (rowH);
+        iso.removeFromTop (gap);
+
+        const int col = knobs.getWidth() / 3;
+        for (std::size_t b = 0; b < 3; ++b)
+        {
+            isoBandLabels[b].setBounds (bandLabels.removeFromLeft (col));
+            isoKnobs[b].setBounds (knobs.removeFromLeft (col));
+            isoKnobs[b].setTextBoxStyle (juce::Slider::TextBoxBelow, false, col - 4, juce::roundToInt (18 * scale));
+            isoSelectButtons[b].setBounds (selects.removeFromLeft (col).reduced (3, 0));
+        }
+
+        auto amountArea = iso.removeFromLeft (iso.getWidth() / 2);
+        isoAmountLabel.setBounds (amountArea.removeFromBottom (labelH));
+        const int side = std::min (amountArea.getWidth(), amountArea.getHeight());
+        isoAmountKnob.setBounds (amountArea.withSizeKeepingCentre (side, side));
+        isoAmountKnob.setTextBoxStyle (juce::Slider::TextBoxBelow, false, juce::roundToInt (56 * scale), juce::roundToInt (18 * scale));
+
+        auto divArea = iso.withSizeKeepingCentre (iso.getWidth() - 8, rowH + labelH);
+        isoDivLabel.setBounds (divArea.removeFromTop (labelH));
+        isoDivBox.setBounds (divArea);
+    }
 
     // Scene FX panel
     {

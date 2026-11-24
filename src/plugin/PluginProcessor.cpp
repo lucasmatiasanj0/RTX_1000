@@ -39,8 +39,22 @@ RtxAudioProcessor::RtxAudioProcessor()
     sceneBreakParam  = state.getRawParameterValue (ParamIDs::sceneBreak);
     sceneLengthParam = state.getRawParameterValue (ParamIDs::sceneLength);
 
+    isoOnParam = state.getRawParameterValue (ParamIDs::isoOn);
+    for (std::size_t b = 0; b < 3; ++b)
+    {
+        isoLevelParams[b]  = state.getRawParameterValue (ParamIDs::isoLevel[b]);
+        isoSelectParams[b] = state.getRawParameterValue (ParamIDs::isoSelect[b]);
+    }
+    isoFxParam       = state.getRawParameterValue (ParamIDs::isoFx);
+    isoAmountParam   = state.getRawParameterValue (ParamIDs::isoAmount);
+    isoTransDivParam = state.getRawParameterValue (ParamIDs::isoTransDiv);
+
     // Chain order (blueprint section 4): Isolate → Scene → X-Pad → Release.
-    // Isolate, X-Pad and Release are added here as they are implemented.
+    // X-Pad and Release are added here as they are implemented.
+    auto isolateFx = std::make_unique<fx::IsolateFx>();
+    isolate = isolateFx.get();
+    engine.addSection (std::move (isolateFx));
+
     auto sceneFx = std::make_unique<fx::SceneFx>();
     scene = sceneFx.get();
     engine.addSection (std::move (sceneFx));
@@ -61,6 +75,35 @@ juce::AudioProcessorValueTreeState::ParameterLayout RtxAudioProcessor::createLay
                                                        NormalisableRange<float> (70.0f, 180.0f, 0.1f), 128.0f,
                                                        AudioParameterFloatAttributes().withStringFromValueFunction (
                                                            [] (float v, int) { return String (v, 1); })));
+
+    // Isolate FX
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::isoOn, 1 }, "Isolate On", true));
+    const char* bandNames[] = { "Low", "Mid", "High" };
+    for (std::size_t b = 0; b < 3; ++b)
+    {
+        NormalisableRange<float> range (fx::IsolateFx::kKillDb, fx::IsolateFx::kMaxDb);
+        range.setSkewForCentre (0.0f);
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::isoLevel[b], 1 }, String ("Isolate ") + bandNames[b],
+                                                           range, 0.0f,
+                                                           AudioParameterFloatAttributes().withLabel ("dB").withStringFromValueFunction (
+                                                               [] (float v, int)
+                                                               {
+                                                                   if (v <= fx::IsolateFx::kKillDb) return String ("KILL");
+                                                                   return (v > 0.05f ? "+" : "") + String (v, 1) + " dB";
+                                                               })));
+        layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::isoSelect[b], 1 },
+                                                          String ("Isolate FX on ") + bandNames[b], false));
+    }
+
+    StringArray isoFxNames, divNames;
+    for (auto* n : fx::IsolateFx::effectNames)        isoFxNames.add (n);
+    for (auto* n : fx::IsolateFx::transDivisionNames) divNames.add (n);
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::isoFx, 1 }, "Isolate FX", isoFxNames, 0));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::isoAmount, 1 }, "Isolate FX Amount",
+                                                       NormalisableRange<float> (-1.0f, 1.0f), 0.0f,
+                                                       AudioParameterFloatAttributes().withStringFromValueFunction (
+                                                           [] (float v, int) { return String (roundToInt (v * 100.0f)) + " %"; })));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::isoTransDiv, 1 }, "Trans Rate", divNames, 1));
 
     // Scene FX
     StringArray buildNames, breakNames, lengthNames;
@@ -159,6 +202,18 @@ void RtxAudioProcessor::forwardParameters() noexcept
         lastBpmParam = bpm;
         engine.setBpm (bpm);
     }
+
+    isolate->setEnabled (isoOnParam->load (relaxed) >= 0.5f);
+    for (std::size_t b = 0; b < 3; ++b)
+    {
+        isolate->setBandLevelDb (static_cast<int> (b), isoLevelParams[b]->load (relaxed));
+        isolate->setBandSelected (static_cast<int> (b), isoSelectParams[b]->load (relaxed) >= 0.5f);
+    }
+    isolate->setEffect (static_cast<int> (isoFxParam->load (relaxed)));
+    isolate->setAmount (isoAmountParam->load (relaxed));
+    const auto divIndex = std::clamp (static_cast<int> (isoTransDivParam->load (relaxed)), 0,
+                                      static_cast<int> (fx::IsolateFx::transDivisions.size()) - 1);
+    isolate->setTransDivisionBeats (fx::IsolateFx::transDivisions[static_cast<std::size_t> (divIndex)]);
 
     scene->setEnabled (sceneOnParam->load (relaxed) >= 0.5f);
     scene->setDepth (sceneDepthParam->load (relaxed));

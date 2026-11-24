@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/Engine.h"
+#include "fx/IsolateFx.h"
 #include "fx/SceneFx.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -20,6 +21,13 @@ namespace ParamIDs
     inline constexpr const char* sceneBuild  = "sceneBuildUp";
     inline constexpr const char* sceneBreak  = "sceneBreakDown";
     inline constexpr const char* sceneLength = "sceneLength";
+
+    inline constexpr const char* isoOn       = "isoOn";
+    inline constexpr const char* isoLevel[]  = { "isoLow", "isoMid", "isoHigh" };
+    inline constexpr const char* isoSelect[] = { "isoLowSel", "isoMidSel", "isoHighSel" };
+    inline constexpr const char* isoFx       = "isoFx";
+    inline constexpr const char* isoAmount   = "isoAmount";
+    inline constexpr const char* isoTransDiv = "isoTransDiv";
 }
 
 /**
@@ -61,6 +69,7 @@ public:
     juce::AudioProcessorValueTreeState& getState() noexcept { return state; }
     Engine& getEngine() noexcept { return engine; }
     fx::SceneFx& getSceneFx() noexcept { return *scene; }
+    fx::IsolateFx& getIsolateFx() noexcept { return *isolate; }
 
     /** Audio-thread load as a fraction of the available block time (0..1+). */
     float getCpuLoad() const noexcept { return cpuLoad.load (std::memory_order_relaxed); }
@@ -79,6 +88,13 @@ private:
     std::atomic<float>* limiterParam = nullptr;
     std::atomic<float>* bpmParam = nullptr;
     float lastBpmParam = -1.0f;
+
+    fx::IsolateFx* isolate = nullptr; // owned by engine
+    std::atomic<float>* isoOnParam = nullptr;
+    std::array<std::atomic<float>*, 3> isoLevelParams {}, isoSelectParams {};
+    std::atomic<float>* isoFxParam = nullptr;
+    std::atomic<float>* isoAmountParam = nullptr;
+    std::atomic<float>* isoTransDivParam = nullptr;
 
     fx::SceneFx* scene = nullptr; // owned by engine
     std::atomic<float>* sceneOnParam = nullptr;
