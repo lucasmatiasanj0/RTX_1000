@@ -21,9 +21,10 @@ namespace rtx::dsp
  *     at 1..4 beat periods (cubic interpolation between lags), weighted toward
  *     ~125 BPM to avoid half/double tempo.
  *  3. The best coarse tempo (0.5 BPM steps) is refined in 0.01 BPM steps.
- *  4. A first lock needs two agreeing analyses; once locked, small changes
- *     (a tempo fader move) are followed at once, a big jump (a new track at
- *     another tempo) needs two agreeing analyses again.
+ *  4. A first lock needs two agreeing analyses. Once locked: no kick/bass in the
+ *     window (vocal part, breakdown) holds the tempo; a tempo fader move (within
+ *     +/-4%) is followed at once; a big jump (a new track at another tempo) needs
+ *     ~6 s of agreeing analyses with a kick present. See updateLocked().
  *
  * Real-time safe: memory is allocated in prepare(), and the autocorrelation is
  * spread over several audio blocks (40 lags per block).
@@ -46,6 +47,8 @@ public:
         updateFrames = static_cast<int> (std::lround (kUpdateSeconds * frameRate));
 
         ring.assign (static_cast<std::size_t> (frames), 0.0f);
+        ringLowEnergy.assign (static_cast<std::size_t> (frames), 0.0f);
+        ringFullEnergy.assign (static_cast<std::size_t> (frames), 0.0f);
         linear.assign (static_cast<std::size_t> (frames), 0.0f);
 
         coarse.clear();
@@ -71,7 +74,13 @@ public:
     {
         low1.reset(); low2.reset(); high1.reset();
         std::fill (ring.begin(), ring.end(), 0.0f);
+        std::fill (ringLowEnergy.begin(), ringLowEnergy.end(), 0.0f);
+        std::fill (ringFullEnergy.begin(), ringFullEnergy.end(), 0.0f);
+        energyFull = 0.0;
         writeIndex = filled = hopCount = framesSinceUpdate = 0;
+        jumpCandidate = 0.0;
+        jumpCount = 0;
+        kickLevel = 0.0;
         energyLow = energyHigh = 0.0;
         prevLow = prevHigh = std::log (kEnergyFloor);
         stage = Stage::idle;
@@ -89,6 +98,7 @@ public:
             const double hi = high1.processSample (mono[i]);
             energyLow += lo * lo;
             energyHigh += hi * hi;
+            energyFull += static_cast<double> (mono[i]) * mono[i];
             if (++hopCount == hop)
                 pushFrame();
         }
@@ -100,6 +110,8 @@ public:
     double getConfidence() const noexcept { return confidence; }
     /** Mean onset strength of the last analysed window (no rhythm -> about 0). */
     double getOnsetLevel() const noexcept { return onsetLevel; }
+    /** Share of the last window's energy below 150 Hz (kick and bass): low in vocal / no-bass parts. */
+    double getKickLevel() const noexcept { return kickLevel; }
 
     /** True once after every accepted estimate. */
     bool consumeNewEstimate() noexcept
@@ -114,6 +126,10 @@ private:
     static constexpr double kEnergyFloor = 1.0e-10;
     static constexpr int kLagsPerBlock = 40;
     static constexpr double kMinOnsetLevel = 0.15; // steady tones sit near 0.06, music near 0.5+
+    static constexpr double kMinKickLevel = 0.2;   // share of energy < 150 Hz: beats ~0.9, vocals/hats ~0.0
+    static constexpr double kFollowRange = 0.04;   // +/-4%: a tempo fader move
+    static constexpr double kKeepRatio = 0.5;
+    static constexpr int kJumpAnalyses = 6;        // ~6 s of agreeing evidence for a big jump
 
     void pushFrame() noexcept
     {
@@ -122,10 +138,12 @@ private:
         const double flux = std::max (0.0, l - prevLow) + 0.5 * std::max (0.0, h - prevHigh);
         prevLow = l;
         prevHigh = h;
-        energyLow = energyHigh = 0.0;
-        hopCount = 0;
 
         ring[static_cast<std::size_t> (writeIndex)] = static_cast<float> (flux);
+        ringLowEnergy[static_cast<std::size_t> (writeIndex)] = static_cast<float> (energyLow);
+        ringFullEnergy[static_cast<std::size_t> (writeIndex)] = static_cast<float> (energyFull);
+        energyLow = energyHigh = energyFull = 0.0;
+        hopCount = 0;
         writeIndex = (writeIndex + 1) % frames;
         filled = std::min (filled + 1, frames);
 
@@ -155,6 +173,14 @@ private:
         }
         mean /= frames;
         onsetLevel = mean;
+
+        double lowSum = 0.0, fullSum = 0.0;
+        for (int t = 0; t < frames; ++t)
+        {
+            lowSum += ringLowEnergy[static_cast<std::size_t> (t)];
+            fullSum += ringFullEnergy[static_cast<std::size_t> (t)];
+        }
+        kickLevel = fullSum > 0.0 ? lowSum / fullSum : 0.0;
 
         double energy = 0.0;
         for (auto& v : linear)
@@ -253,22 +279,68 @@ private:
             if (s > bestScore) { bestScore = s; estimate = tempo; }
         }
 
-        accept (estimate);
+        if (locked)
+            updateLocked (estimate, bestScore);
+        else
+            accept (estimate);
+    }
+
+    /**
+     * Once locked, the tempo only changes the way a DJ changes it:
+     *  - No kick/bass in the window (vocal or breakdown part): hold. Without a kick
+     *    the rhythm we hear is unreliable (a vocal line can read as 104 in a 130 track).
+     *  - A tempo fader move: follow the best tempo within +/-4% of the current one, as
+     *    long as it still explains the rhythm reasonably well (half the best score).
+     *  - Anything else (a new track at another tempo): needs kJumpAnalyses analyses in
+     *    a row agreeing on the same tempo, each with a kick present.
+     */
+    void updateLocked (double globalBest, double globalScore) noexcept
+    {
+        if (kickLevel < kMinKickLevel)
+        {
+            jumpCount = 0;
+            return; // hold through the vocal part / breakdown
+        }
+
+        double local = bpm, localScore = -1.0e300;
+        const int steps = static_cast<int> (std::ceil (bpm * kFollowRange / 0.01));
+        for (int step = -steps; step <= steps; ++step)
+        {
+            const double tempo = bpm + step * 0.01;
+            const double s = score (tempo, false);
+            if (s > localScore) { localScore = s; local = tempo; }
+        }
+
+        if (localScore > 0.0 && localScore >= kKeepRatio * globalScore)
+        {
+            if (std::fabs (local - bpm) >= 0.005)
+            {
+                bpm = local; // tempo fader move (or a refinement)
+                newEstimate = true;
+            }
+            jumpCount = 0;
+            return;
+        }
+
+        if (jumpCount > 0 && std::fabs (globalBest - jumpCandidate) / jumpCandidate < 0.01)
+            ++jumpCount;
+        else
+        {
+            jumpCandidate = globalBest;
+            jumpCount = 1;
+        }
+
+        if (jumpCount >= kJumpAnalyses)
+        {
+            bpm = globalBest;
+            newEstimate = true;
+            jumpCount = 0;
+        }
     }
 
     void accept (double estimate) noexcept
     {
-        const bool nearCurrent = locked && std::fabs (estimate - bpm) / bpm < 0.04;
-
-        if (nearCurrent)
-        {
-            bpm = estimate; // follow a tempo fader move straight away
-            newEstimate = true;
-            agree = 0;
-            return;
-        }
-
-        // First lock, or a big jump: wait for two analyses that agree.
+        // First lock: wait for two analyses that agree.
         if (candidate > 0.0 && std::fabs (estimate - candidate) / candidate < 0.01)
             ++agree;
         else
@@ -291,17 +363,19 @@ private:
     int hop = 256, frames = 1, updateFrames = 1;
 
     Biquad low1, low2, high1;
-    double energyLow = 0.0, energyHigh = 0.0, prevLow = 0.0, prevHigh = 0.0;
+    double energyLow = 0.0, energyHigh = 0.0, energyFull = 0.0, prevLow = 0.0, prevHigh = 0.0;
     int hopCount = 0;
 
-    std::vector<float> ring, linear;
+    std::vector<float> ring, ringLowEnergy, ringFullEnergy, linear;
     int writeIndex = 0, filled = 0, framesSinceUpdate = 0;
 
     std::vector<double> coarse, coarseScores, corr;
     Stage stage = Stage::idle;
     int lagMin = 1, lagMax = 2, nextLag = 0;
 
-    double bpm = 0.0, candidate = 0.0, confidence = 0.0, onsetLevel = 0.0;
+    double bpm = 0.0, candidate = 0.0, confidence = 0.0, onsetLevel = 0.0, kickLevel = 0.0;
+    double jumpCandidate = 0.0;
+    int jumpCount = 0;
     int agree = 0;
     bool locked = false, newEstimate = false;
 };

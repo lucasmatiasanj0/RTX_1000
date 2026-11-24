@@ -115,6 +115,110 @@ RTX_TEST (phase_meter_gives_up_without_a_kick)
     RTX_CHECK (m.getState() == dsp::BeatPhaseMeter::State::failed);
 }
 
+namespace
+{
+/** "Vocal" breakdown: mid-band syllable bursts on a 104 BPM pulse (no kick, little bass). */
+std::vector<float> vocalSection (double seconds, double pulseBpm)
+{
+    std::vector<float> x (static_cast<std::size_t> (seconds * kFs), 0.0f);
+    auto n = noise (static_cast<int> (x.size()), 21u, 0.4f);
+    dsp::Biquad bp;
+    bp.setCoefficients (dsp::BiquadCoefficients::bandPass (kFs, 900.0, 1.0));
+    const double period = 60.0 / pulseBpm;
+    for (std::size_t i = 0; i < x.size(); ++i)
+    {
+        const double t = static_cast<double> (i) / kFs;
+        const double u = std::fmod (t, period);
+        x[i] = static_cast<float> (bp.processSample (n[i]) * std::exp (-u / 0.12));
+    }
+    return x;
+}
+
+/** Bassline without a kick: 55/73 Hz notes changing every half beat at 130 BPM. */
+std::vector<float> bassOnly (double seconds)
+{
+    std::vector<float> x (static_cast<std::size_t> (seconds * kFs), 0.0f);
+    const double halfBeat = 30.0 / 130.0;
+    double phase = 0.0;
+    for (std::size_t i = 0; i < x.size(); ++i)
+    {
+        const double t = static_cast<double> (i) / kFs;
+        const double f = (static_cast<int> (t / halfBeat) % 2 == 0) ? 55.0 : 73.4;
+        phase += 2.0 * std::numbers::pi * f / kFs;
+        x[i] = static_cast<float> (0.5 * std::sin (phase));
+    }
+    return x;
+}
+} // namespace
+
+namespace
+{
+std::vector<float> concat (std::initializer_list<std::vector<float>> parts)
+{
+    std::vector<float> out;
+    for (const auto& p : parts)
+        out.insert (out.end(), p.begin(), p.end());
+    return out;
+}
+
+/** Feed the tracker and report the tempo it holds at each whole second. */
+std::vector<double> tempoPerSecond (const std::vector<float>& x)
+{
+    dsp::TempoTracker tr;
+    tr.prepare (kFs);
+    std::vector<double> perSecond;
+    for (std::size_t off = 0; off + kBlock <= x.size(); off += kBlock)
+    {
+        tr.process (x.data() + off, kBlock);
+        if ((off + kBlock) / static_cast<std::size_t> (kFs) != off / static_cast<std::size_t> (kFs))
+            perSecond.push_back (tr.isLocked() ? tr.getBpm() : 0.0);
+    }
+    return perSecond;
+}
+} // namespace
+
+RTX_TEST (tempo_tracker_kick_level_separates_beats_from_vocals)
+{
+    auto kickLevel = [] (const std::vector<float>& x)
+    {
+        dsp::TempoTracker tr;
+        tr.prepare (kFs);
+        for (std::size_t off = 0; off + kBlock <= x.size(); off += kBlock)
+            tr.process (x.data() + off, kBlock);
+        return tr.getKickLevel();
+    };
+    RTX_CHECK (kickLevel (danceLoop ([] (double) { return 130.0; }, 10.0, 0.0)) > 0.5);
+    RTX_CHECK (kickLevel (bassOnly (10.0)) > 0.5);
+    RTX_CHECK (kickLevel (vocalSection (10.0, 104.0)) < 0.05);
+}
+
+RTX_TEST (tempo_tracker_holds_through_a_vocal_part)
+{
+    // 130 BPM beat, then 16 s of vocals pulsing at 104 BPM with no kick, then the beat returns.
+    const auto beat = [] (double s) { return danceLoop ([] (double) { return 130.0; }, s, 0.0); };
+    const auto x = concat ({ beat (20.0), vocalSection (16.0, 104.0), beat (10.0) });
+    const auto t = tempoPerSecond (x);
+
+    bool steady = true;
+    for (std::size_t s = 12; s < t.size(); ++s)
+    {
+        if (std::fabs (t[s] - 130.0) > 0.2)
+            std::printf ("    at %zu s: %.2f BPM\n", s, t[s]);
+        steady = steady && std::fabs (t[s] - 130.0) <= 0.2;
+    }
+    RTX_CHECK (steady);
+}
+
+RTX_TEST (tempo_tracker_switches_to_a_new_track_tempo)
+{
+    // A track at 130, then (not beatmatched) a track at 104 with its own kick.
+    const auto x = concat ({ danceLoop ([] (double) { return 130.0; }, 20.0, 0.0),
+                             danceLoop ([] (double) { return 104.0; }, 20.0, 0.0) });
+    const auto t = tempoPerSecond (x);
+    RTX_CHECK_NEAR (t[18], 130.0, 0.2);
+    RTX_CHECK_NEAR (t.back(), 104.0, 0.2);
+}
+
 RTX_TEST (tempo_tracker_ignores_steady_tones)
 {
     RTX_CHECK (trackTempo (sine (440.0, kFs, static_cast<int> (15 * kFs), 0.3f)) == 0.0);

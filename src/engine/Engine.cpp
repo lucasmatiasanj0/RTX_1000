@@ -152,8 +152,9 @@ void Engine::processChunk (float* const* channels, int numCh, int numSamples) no
 
                 // In AUTO BPM mode the engine applies the correction itself (mostly, to
                 // stay smooth); otherwise the UI applies a manual AUTO SYNC result.
+                // Capped per measurement, so one misleading reading can't throw the grid off.
                 if (ok && autoActive)
-                    clock.nudge (-0.8 * phaseMeter.getPhase());
+                    clock.nudge (std::clamp (-0.8 * phaseMeter.getPhase(), -0.1, 0.1));
 
                 if (! continuousPhase || autoActive)
                 {
