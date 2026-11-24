@@ -7,7 +7,7 @@ Follows section 12 of the blueprint ("Virtual RMX-1000 – Blueprint & Action Pl
 | 1 | **Project setup:** JUCE + CMake, Standalone and VST3 targets, CI, pass-through processor | ✅ done |
 | 2 | **Audio I/O:** device/rate/buffer selection, latency readout, bit-identical bypass null test | 🟡 bypass + null test + latency readout done; ASIO needs the SDK (see README) |
 | 3 | **Routing:** rekordbox → virtual device → app → FLX4, measure total latency, two-device fallback | ⬜ docs started in [ROUTING.md](ROUTING.md) |
-| 4 | **Core DSP library** | 🟡 smoothing, biquads, LR4 3-band crossover, delay line, limiter done; pitch shifter, reverb, crusher, noise, gate still to do |
+| 4 | **Core DSP library** | ✅ smoothing, biquads, LR4 3-band crossover, delay line, limiter, pitch shifter, reverb, bit-crusher, noise, envelope follower, gate |
 | 5 | **Clock:** tap tempo, manual BPM, auto BPM detection, beat phase | 🟡 manual + tap done; auto detection and phase still to do |
 | 6 | **Scene FX:** 5 Build Up + 5 Break Down effects, bipolar knob, auto-length | ⬜ |
 | 7 | **Isolate FX:** crossover, band knobs, band-select effects | ⬜ (crossover ready) |

@@ -29,7 +29,8 @@ if(RTX_BUILD_TESTS)
     add_executable(rtx_tests
         tests/main.cpp
         tests/DspTests.cpp
-        tests/EngineTests.cpp)
+        tests/DspTests2.cpp
+    tests/EngineTests.cpp)
     target_link_libraries(rtx_tests PRIVATE rtx_engine)
     add_test(NAME rtx_tests COMMAND rtx_tests)
 endif()
