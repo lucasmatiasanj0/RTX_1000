@@ -33,8 +33,17 @@ RtxAudioProcessor::RtxAudioProcessor()
     limiterParam = state.getRawParameterValue (ParamIDs::limiterOn);
     bpmParam     = state.getRawParameterValue (ParamIDs::bpm);
 
-    // Sections (Isolate → Scene → X-Pad → Release) are added here as they are
-    // implemented; see docs/ROADMAP.md.
+    sceneOnParam     = state.getRawParameterValue (ParamIDs::sceneOn);
+    sceneDepthParam  = state.getRawParameterValue (ParamIDs::sceneDepth);
+    sceneBuildParam  = state.getRawParameterValue (ParamIDs::sceneBuild);
+    sceneBreakParam  = state.getRawParameterValue (ParamIDs::sceneBreak);
+    sceneLengthParam = state.getRawParameterValue (ParamIDs::sceneLength);
+
+    // Chain order (blueprint section 4): Isolate → Scene → X-Pad → Release.
+    // Isolate, X-Pad and Release are added here as they are implemented.
+    auto sceneFx = std::make_unique<fx::SceneFx>();
+    scene = sceneFx.get();
+    engine.addSection (std::move (sceneFx));
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout RtxAudioProcessor::createLayout()
@@ -52,6 +61,28 @@ juce::AudioProcessorValueTreeState::ParameterLayout RtxAudioProcessor::createLay
                                                        NormalisableRange<float> (70.0f, 180.0f, 0.1f), 128.0f,
                                                        AudioParameterFloatAttributes().withStringFromValueFunction (
                                                            [] (float v, int) { return String (v, 1); })));
+
+    // Scene FX
+    StringArray buildNames, breakNames, lengthNames;
+    for (auto* n : fx::SceneFx::buildUpNames)   buildNames.add (n);
+    for (auto* n : fx::SceneFx::breakDownNames) breakNames.add (n);
+    for (auto beats : fx::SceneFx::lengthChoices)
+        lengthNames.add (String (static_cast<int> (beats)) + (beats == 1.0 ? " beat" : " beats"));
+
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::sceneOn, 1 }, "Scene FX On", true));
+    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::sceneDepth, 1 }, "Scene FX",
+                                                       NormalisableRange<float> (-1.0f, 1.0f), 0.0f,
+                                                       AudioParameterFloatAttributes().withStringFromValueFunction (
+                                                           [] (float v, int)
+                                                           {
+                                                               const int pct = roundToInt (std::abs (v) * 100.0f);
+                                                               return pct == 0 ? String ("CENTRE")
+                                                                               : (v > 0.0f ? "BUILD " : "BREAK ") + String (pct) + " %";
+                                                           })));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::sceneBuild, 1 }, "Build Up FX", buildNames, 0));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::sceneBreak, 1 }, "Break Down FX", breakNames, 0));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::sceneLength, 1 }, "Scene Length", lengthNames, 3));
+
     return layout;
 }
 
@@ -67,11 +98,8 @@ void RtxAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     engine.prepare (sampleRate, samplesPerBlock, getTotalNumOutputChannels());
 
     // Apply current parameter values without ramps.
-    engine.setBypassed (fxOnParam->load() < 0.5f);
-    engine.setMix (mixParam->load());
-    engine.setLimiterEnabled (limiterParam->load() >= 0.5f);
-    engine.setBpm (bpmParam->load());
-    lastBpmParam = bpmParam->load();
+    lastBpmParam = -1.0f;
+    forwardParameters();
     engine.reset();
 
     setLatencySamples (0); // no look-ahead anywhere in the chain
@@ -93,16 +121,7 @@ void RtxAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
 
     storePeak (inputPeak, peakOf (buffer, numIn, numSamples));
 
-    engine.setBypassed (fxOnParam->load (std::memory_order_relaxed) < 0.5f);
-    engine.setMix (mixParam->load (std::memory_order_relaxed));
-    engine.setLimiterEnabled (limiterParam->load (std::memory_order_relaxed) >= 0.5f);
-
-    // Only push BPM when the parameter itself moved, so tap tempo isn't overwritten.
-    if (const float bpm = bpmParam->load (std::memory_order_relaxed); bpm != lastBpmParam)
-    {
-        lastBpmParam = bpm;
-        engine.setBpm (bpm);
-    }
+    forwardParameters();
 
     engine.process (buffer.getArrayOfWritePointers(), numOut, numSamples);
 
@@ -124,6 +143,30 @@ void RtxAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
         if (xml->hasTagName (state.state.getType()))
             state.replaceState (juce::ValueTree::fromXml (*xml));
+}
+
+void RtxAudioProcessor::forwardParameters() noexcept
+{
+    constexpr auto relaxed = std::memory_order_relaxed;
+
+    engine.setBypassed (fxOnParam->load (relaxed) < 0.5f);
+    engine.setMix (mixParam->load (relaxed));
+    engine.setLimiterEnabled (limiterParam->load (relaxed) >= 0.5f);
+
+    // Only push BPM when the parameter itself moved, so tap tempo isn't overwritten.
+    if (const float bpm = bpmParam->load (relaxed); bpm != lastBpmParam)
+    {
+        lastBpmParam = bpm;
+        engine.setBpm (bpm);
+    }
+
+    scene->setEnabled (sceneOnParam->load (relaxed) >= 0.5f);
+    scene->setDepth (sceneDepthParam->load (relaxed));
+    scene->setBuildUpEffect (static_cast<int> (sceneBuildParam->load (relaxed)));
+    scene->setBreakDownEffect (static_cast<int> (sceneBreakParam->load (relaxed)));
+    const auto lengthIndex = std::clamp (static_cast<int> (sceneLengthParam->load (relaxed)), 0,
+                                         static_cast<int> (fx::SceneFx::lengthChoices.size()) - 1);
+    scene->setLengthBeats (fx::SceneFx::lengthChoices[static_cast<std::size_t> (lengthIndex)]);
 }
 
 juce::AudioProcessorEditor* RtxAudioProcessor::createEditor()

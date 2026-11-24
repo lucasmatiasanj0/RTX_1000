@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/Engine.h"
+#include "fx/SceneFx.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -13,6 +14,12 @@ namespace ParamIDs
     inline constexpr const char* mix       = "mix";
     inline constexpr const char* limiterOn = "limiterOn";
     inline constexpr const char* bpm       = "bpm";
+
+    inline constexpr const char* sceneOn     = "sceneOn";
+    inline constexpr const char* sceneDepth  = "sceneDepth";
+    inline constexpr const char* sceneBuild  = "sceneBuildUp";
+    inline constexpr const char* sceneBreak  = "sceneBreakDown";
+    inline constexpr const char* sceneLength = "sceneLength";
 }
 
 /**
@@ -53,6 +60,7 @@ public:
 
     juce::AudioProcessorValueTreeState& getState() noexcept { return state; }
     Engine& getEngine() noexcept { return engine; }
+    fx::SceneFx& getSceneFx() noexcept { return *scene; }
 
     /** Audio-thread load as a fraction of the available block time (0..1+). */
     float getCpuLoad() const noexcept { return cpuLoad.load (std::memory_order_relaxed); }
@@ -71,6 +79,15 @@ private:
     std::atomic<float>* limiterParam = nullptr;
     std::atomic<float>* bpmParam = nullptr;
     float lastBpmParam = -1.0f;
+
+    fx::SceneFx* scene = nullptr; // owned by engine
+    std::atomic<float>* sceneOnParam = nullptr;
+    std::atomic<float>* sceneDepthParam = nullptr;
+    std::atomic<float>* sceneBuildParam = nullptr;
+    std::atomic<float>* sceneBreakParam = nullptr;
+    std::atomic<float>* sceneLengthParam = nullptr;
+
+    void forwardParameters() noexcept;
 
     std::atomic<float> cpuLoad { 0.0f };
     std::atomic<float> inputPeak { 0.0f };

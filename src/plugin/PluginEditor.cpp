@@ -17,6 +17,8 @@ namespace Colours
     const juce::Colour dim        { 0xff7d8590 };
     const juce::Colour accent     { 0xff2fd3c6 };
     const juce::Colour hot        { 0xffff4d5e };
+    const juce::Colour build      { 0xff2fd3c6 };   // Build Up side (same as accent)
+    const juce::Colour breakDown  { 0xffffa53d };   // Break Down side
 }
 
 // ------------------------------------------------------------------ LookAndFeel
@@ -38,8 +40,9 @@ RtxLookAndFeel::RtxLookAndFeel()
 }
 
 void RtxLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos,
-                                       float startAngle, float endAngle, juce::Slider&)
+                                       float startAngle, float endAngle, juce::Slider& slider)
 {
+    const bool bipolar = slider.getProperties()["bipolar"];
     const auto bounds = juce::Rectangle<int> (x, y, w, h).toFloat().reduced (6.0f);
     const float radius = std::min (bounds.getWidth(), bounds.getHeight()) * 0.5f;
     const auto centre = bounds.getCentre();
@@ -48,13 +51,18 @@ void RtxLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w, i
 
     juce::Path bg, value;
     bg.addCentredArc (centre.x, centre.y, radius - track, radius - track, 0.0f, startAngle, endAngle, true);
-    value.addCentredArc (centre.x, centre.y, radius - track, radius - track, 0.0f, startAngle, angle, true);
+    const float from = bipolar ? (startAngle + endAngle) * 0.5f : startAngle;
+    value.addCentredArc (centre.x, centre.y, radius - track, radius - track, 0.0f,
+                         std::min (from, angle), std::max (from, angle), true);
 
     const juce::PathStrokeType stroke (track, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
     g.setColour (Colours::outline);
     g.strokePath (bg, stroke);
-    g.setColour (Colours::accent);
-    g.strokePath (value, stroke);
+    if (std::abs (angle - from) > 0.01f)
+    {
+        g.setColour (bipolar && angle < from ? Colours::breakDown : Colours::accent);
+        g.strokePath (value, stroke);
+    }
 
     const float capRadius = radius - track * 2.5f;
     g.setColour (Colours::panel.brighter (0.08f));
@@ -133,7 +141,52 @@ RtxAudioProcessorEditor::RtxAudioProcessorEditor (RtxAudioProcessor& p)
     addAndMakeVisible (inMeter);
     addAndMakeVisible (outMeter);
 
+    // Scene FX: knob left = Break Down, right = Build Up, centre = no effect.
+    sceneKnob.getProperties().set ("bipolar", true);
+    sceneKnob.setDoubleClickReturnValue (true, 0.0);
+    sceneKnob.setTooltip ("Scene FX depth. Left = Break Down, right = Build Up. Double-click or Esc to centre; arrow keys nudge.");
+    addAndMakeVisible (sceneKnob);
+
+    sceneOnButton.setClickingTogglesState (true);
+    sceneOnButton.setTooltip ("Scene FX on/off (S)");
+    addAndMakeVisible (sceneOnButton);
+
+    autoBuildButton.setTooltip ("Ramp to full Build Up over LENGTH beats, then hold (B). Click again to stop.");
+    autoBreakButton.setTooltip ("Ramp to full Break Down over LENGTH beats, then hold (N). Click again to stop.");
+    autoBuildButton.onClick = [this] { toggleAuto (1); };
+    autoBreakButton.onClick = [this] { toggleAuto (-1); };
+    addAndMakeVisible (autoBuildButton);
+    addAndMakeVisible (autoBreakButton);
+
+    for (auto* b : { &buildBox, &breakBox, &lengthBox })
+        addAndMakeVisible (b);
+
+    for (auto* l : { &buildLabel, &breakLabel, &lengthLabel })
+    {
+        l->setJustificationType (juce::Justification::centred);
+        l->setBorderSize ({});
+        addAndMakeVisible (l);
+    }
+
     auto& s = processor.getState();
+
+    // ComboBox items must exist before the attachments connect.
+    auto fill = [&] (juce::ComboBox& box, const char* id)
+    {
+        if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (s.getParameter (id)))
+            box.addItemList (choice->choices, 1);
+    };
+    fill (buildBox, ParamIDs::sceneBuild);
+    fill (breakBox, ParamIDs::sceneBreak);
+    fill (lengthBox, ParamIDs::sceneLength);
+
+    using ComboAttachment = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
+    sceneAttachment   = std::make_unique<SliderAttachment> (s, ParamIDs::sceneDepth, sceneKnob);
+    sceneOnAttachment = std::make_unique<ButtonAttachment> (s, ParamIDs::sceneOn, sceneOnButton);
+    buildAttachment   = std::make_unique<ComboAttachment> (s, ParamIDs::sceneBuild, buildBox);
+    breakAttachment   = std::make_unique<ComboAttachment> (s, ParamIDs::sceneBreak, breakBox);
+    lengthAttachment  = std::make_unique<ComboAttachment> (s, ParamIDs::sceneLength, lengthBox);
+
     fxOnAttachment    = std::make_unique<ButtonAttachment> (s, ParamIDs::fxOn, fxOnButton);
     limiterAttachment = std::make_unique<ButtonAttachment> (s, ParamIDs::limiterOn, limiterButton);
     mixAttachment     = std::make_unique<SliderAttachment> (s, ParamIDs::mix, mixKnob);
@@ -165,9 +218,43 @@ void RtxAudioProcessorEditor::tap()
     processor.getEngine().requestTap();
 }
 
+void RtxAudioProcessorEditor::toggleAuto (int direction)
+{
+    auto& scene = processor.getSceneFx();
+    using R = fx::SceneFx::AutoRequest;
+
+    if (scene.getAutoDirection() == direction)
+    {
+        scene.requestAuto (R::cancel);
+        return;
+    }
+
+    // Auto ramps from the centre, so park the knob there first (no jump when it is cancelled).
+    if (auto* p = processor.getState().getParameter (ParamIDs::sceneDepth))
+        p->setValueNotifyingHost (p->convertTo0to1 (0.0f));
+    scene.requestAuto (direction > 0 ? R::build : R::breakDown);
+}
+
+void RtxAudioProcessorEditor::nudgeScene (float delta)
+{
+    sceneKnob.setValue (juce::jlimit (-1.0, 1.0, sceneKnob.getValue() + delta), juce::sendNotificationSync);
+}
+
 bool RtxAudioProcessorEditor::keyPressed (const juce::KeyPress& key)
 {
     const auto c = juce::CharacterFunctions::toLowerCase (key.getTextCharacter());
+
+    if (c == 'b') { toggleAuto (1); return true; }
+    if (c == 'n') { toggleAuto (-1); return true; }
+    if (c == 's') { sceneOnButton.triggerClick(); return true; }
+    if (key == juce::KeyPress::rightKey) { nudgeScene (0.05f); return true; }
+    if (key == juce::KeyPress::leftKey)  { nudgeScene (-0.05f); return true; }
+    if (key == juce::KeyPress::escapeKey)
+    {
+        processor.getSceneFx().requestAuto (fx::SceneFx::AutoRequest::cancel);
+        sceneKnob.setValue (0.0, juce::sendNotificationSync);
+        return true;
+    }
 
     if (c == 't' || key == juce::KeyPress::spaceKey) { tap(); return true; }
     if (c == 'f') { fxOnButton.triggerClick(); return true; }
@@ -236,7 +323,35 @@ void RtxAudioProcessorEditor::timerCallback()
                              + (engine.isFullyBypassed() ? " | TRUE BYPASS" : ""),
                          juce::dontSendNotification);
 
+    const int autoDir = processor.getSceneFx().getAutoDirection();
+    autoBuildButton.setToggleState (autoDir > 0, juce::dontSendNotification);
+    autoBreakButton.setToggleState (autoDir < 0, juce::dontSendNotification);
+
     repaint (tapButton.getBounds().expanded (juce::roundToInt (32.0f * getHeight() / 540.0f)));
+    repaint (sceneKnob.getBounds().expanded (8));
+}
+
+void RtxAudioProcessorEditor::paintOverChildren (juce::Graphics& g)
+{
+    // Outer ring: the depth actually applied (follows auto mode, which the knob doesn't).
+    const float depth = processor.getSceneFx().getDisplayedDepth();
+    if (std::abs (depth) < 0.001f)
+        return;
+
+    const auto area = sceneKnob.getBounds().toFloat();
+    const float textBox = static_cast<float> (sceneKnob.getTextBoxHeight());
+    const auto knobArea = area.withTrimmedBottom (textBox).reduced (6.0f);
+    const float radius = std::min (knobArea.getWidth(), knobArea.getHeight()) * 0.5f + 4.0f;
+    const auto centre = knobArea.getCentre();
+
+    const auto params = sceneKnob.getRotaryParameters();
+    const float mid = (params.startAngleRadians + params.endAngleRadians) * 0.5f;
+    const float angle = mid + depth * (params.endAngleRadians - params.startAngleRadians) * 0.5f;
+
+    juce::Path ring;
+    ring.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, std::min (mid, angle), std::max (mid, angle), true);
+    g.setColour ((depth > 0.0f ? Colours::build : Colours::breakDown).withAlpha (0.55f));
+    g.strokePath (ring, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
 void RtxAudioProcessorEditor::paint (juce::Graphics& g)
@@ -289,12 +404,46 @@ void RtxAudioProcessorEditor::resized()
     bpmSlider.setBounds (prop (0.58f, 0.025f, 0.20f, 0.065f));
     tapButton.setBounds (prop (0.82f, 0.025f, 0.08f, 0.065f));
 
-    // Master wet/dry sits in the Scene FX panel until the Scene knob arrives.
-    auto scene = prop (0.30f, 0.12f, 0.40f, 0.60f).reduced (juce::roundToInt (24 * scale));
-    mixLabel.setBounds (scene.removeFromBottom (juce::roundToInt (20 * scale)));
-    mixKnob.setBounds (scene.withSizeKeepingCentre (std::min (scene.getWidth(), scene.getHeight()),
-                                                    std::min (scene.getWidth(), scene.getHeight())));
-    mixKnob.setTextBoxStyle (juce::Slider::TextBoxBelow, false, juce::roundToInt (70 * scale), juce::roundToInt (20 * scale));
+    // Scene FX panel
+    {
+        auto scene = prop (0.30f, 0.12f, 0.40f, 0.60f).reduced (juce::roundToInt (12 * scale));
+        scene.removeFromTop (juce::roundToInt (16 * scale)); // panel title
+
+        const int rowH = juce::roundToInt (26 * scale);
+        const int labelH = juce::roundToInt (16 * scale);
+        const int third = scene.getWidth() / 3;
+
+        auto labels = scene.removeFromTop (labelH);
+        breakLabel.setBounds (labels.removeFromLeft (third));
+        buildLabel.setBounds (labels.removeFromRight (third));
+
+        auto top = scene.removeFromTop (rowH);
+        breakBox.setBounds (top.removeFromLeft (third).reduced (4, 0));
+        buildBox.setBounds (top.removeFromRight (third).reduced (4, 0));
+        sceneOnButton.setBounds (top.reduced (juce::roundToInt (20 * scale), 0));
+
+        auto bottom = scene.removeFromBottom (rowH);
+        auto bottomLabels = scene.removeFromBottom (labelH);
+        autoBreakButton.setBounds (bottom.removeFromLeft (third).reduced (4, 0));
+        autoBuildButton.setBounds (bottom.removeFromRight (third).reduced (4, 0));
+        lengthBox.setBounds (bottom.reduced (4, 0));
+        bottomLabels.removeFromLeft (third);
+        lengthLabel.setBounds (bottomLabels.removeFromLeft (third));
+
+        const int side = std::min (scene.getWidth(), scene.getHeight());
+        sceneKnob.setBounds (scene.withSizeKeepingCentre (side, side).reduced (juce::roundToInt (4 * scale)));
+        sceneKnob.setTextBoxStyle (juce::Slider::TextBoxBelow, false, juce::roundToInt (110 * scale), juce::roundToInt (20 * scale));
+    }
+
+    // Master wet/dry lives in the Release panel until Release FX arrives.
+    {
+        auto release = prop (0.72f, 0.12f, 0.18f, 0.60f).reduced (juce::roundToInt (12 * scale));
+        auto knob = release.removeFromBottom (juce::roundToInt (release.getHeight() * 0.55f));
+        mixLabel.setBounds (knob.removeFromBottom (juce::roundToInt (16 * scale)));
+        const int side = std::min (knob.getWidth(), knob.getHeight());
+        mixKnob.setBounds (knob.withSizeKeepingCentre (side, side));
+        mixKnob.setTextBoxStyle (juce::Slider::TextBoxBelow, false, juce::roundToInt (60 * scale), juce::roundToInt (18 * scale));
+    }
 
     // Meters on the right edge
     auto meters = prop (0.92f, 0.12f, 0.06f, 0.77f);

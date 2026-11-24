@@ -17,6 +17,7 @@ Built with C++20 and [JUCE](https://juce.com) as a **standalone .exe** and a
 ```
 src/dsp/      JUCE-free DSP building blocks (header-only)
 src/engine/   Engine: chain, true bypass, wet/dry, limiter, clock (JUCE-free)
+src/fx/       Effect sections (Scene FX so far), JUCE-free
 src/plugin/   JUCE AudioProcessor + editor (Standalone and VST3)
 tests/        Unit tests for DSP and engine (no JUCE needed)
 ```
@@ -68,3 +69,7 @@ cmake --build build-tests
 | F | FX on / true bypass |
 | L | Output limiter on / off |
 | T or Space | Tap tempo |
+| S | Scene FX on / off |
+| ← / → | Nudge Scene FX knob (left = Break Down, right = Build Up) |
+| B / N | Auto Build Up / Auto Break Down over LENGTH beats (press again to stop) |
+| Esc | Stop auto and centre the Scene FX knob |

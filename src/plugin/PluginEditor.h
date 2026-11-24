@@ -39,6 +39,7 @@ public:
     ~RtxAudioProcessorEditor() override;
 
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
 
@@ -58,13 +59,24 @@ private:
     juce::TextButton tapButton { "TAP" };
     juce::Slider mixKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow };
     juce::Slider bpmSlider { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
-    juce::Label mixLabel { {}, "WET / DRY" }, bpmLabel { {}, "BPM" };
+    juce::Label mixLabel { {}, "MASTER WET / DRY" }, bpmLabel { {}, "BPM" };
+
+    // Scene FX
+    juce::Slider sceneKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow };
+    juce::TextButton sceneOnButton { "ON" };
+    juce::TextButton autoBuildButton { "AUTO BUILD" }, autoBreakButton { "AUTO BREAK" };
+    juce::ComboBox buildBox, breakBox, lengthBox;
+    juce::Label buildLabel { {}, "BUILD UP" }, breakLabel { {}, "BREAK DOWN" }, lengthLabel { {}, "LENGTH" };
+    void toggleAuto (int direction);
+    void nudgeScene (float delta);
     juce::Label statusLabel;
     PeakMeter inMeter, outMeter;
     juce::Label inLabel { {}, "IN" }, outLabel { {}, "OUT" };
 
     std::unique_ptr<ButtonAttachment> fxOnAttachment, limiterAttachment;
-    std::unique_ptr<SliderAttachment> mixAttachment, bpmAttachment;
+    std::unique_ptr<SliderAttachment> mixAttachment, bpmAttachment, sceneAttachment;
+    std::unique_ptr<ButtonAttachment> sceneOnAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> buildAttachment, breakAttachment, lengthAttachment;
 
     float beatFlash = 0.0f;
     int lastBeat = -1;

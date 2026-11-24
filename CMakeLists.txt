@@ -13,9 +13,11 @@ set(RTX_ASIO_SDK_DIR "" CACHE PATH "Path to the Steinberg ASIO SDK (folder conta
 # ------------------------------------------------------------------ DSP core
 # Pure C++, no JUCE: shared by the app, the VST3 and the tests.
 add_library(rtx_engine STATIC
-    src/engine/Engine.cpp)
+    src/engine/Engine.cpp
+    src/fx/SceneFx.cpp)
 target_include_directories(rtx_engine PUBLIC src)
 target_compile_features(rtx_engine PUBLIC cxx_std_20)
+set_target_properties(rtx_engine PROPERTIES POSITION_INDEPENDENT_CODE ON) # linked into the VST3 shared library
 
 if(MSVC)
     target_compile_options(rtx_engine PRIVATE /W4 /fp:precise)
@@ -30,6 +32,7 @@ if(RTX_BUILD_TESTS)
         tests/main.cpp
         tests/DspTests.cpp
         tests/DspTests2.cpp
+    tests/SceneFxTests.cpp
     tests/EngineTests.cpp)
     target_link_libraries(rtx_tests PRIVATE rtx_engine)
     add_test(NAME rtx_tests COMMAND rtx_tests)
