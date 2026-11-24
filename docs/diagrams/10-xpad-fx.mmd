@@ -1,0 +1,6 @@
+flowchart LR
+    STRIP["strip zone 1/1 … 1/16<br/>(latch or hold)"] --> SCHED["roll scheduler<br/>quantized to the grid"]
+    SCHED -- "drum source" --> V["8 voices<br/>pitch, decay, filter, level"]
+    SCHED -- "Beat Repeat" --> CAP["capture the music<br/>loop the slice"]
+    V --> SUM["+ music"]
+    CAP --> SUM

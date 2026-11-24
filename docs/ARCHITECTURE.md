@@ -95,27 +95,9 @@ Windows, ASIO (the low-latency driver model) normally lets one application open 
 
 ### 3.2 The chosen route: Voicemeeter Banana's Insert
 
-```mermaid
-flowchart LR
-    RB["rekordbox<br/>(audio device:<br/>Voicemeeter Virtual ASIO)"]
-    subgraph VM ["Voicemeeter Banana"]
-        VAIO["Voicemeeter Input strip<br/>ch 1/2 master<br/>ch 3/4 headphone cue"]
-        INS["Patch Insert<br/>channels 7-10"]
-        A1["Hardware out A1"]
-    end
-    subgraph RTX ["RTX-1000.exe (ASIO: Voicemeeter Insert Virtual ASIO)"]
-        FX["ch 1/2: effects chain"]
-        CUE["ch 3/4: cue passed through<br/>untouched"]
-    end
-    FLX["DDJ-FLX4<br/>(Windows USB audio, 4 ch)<br/>master out + headphones"]
+![Routing: rekordbox to Voicemeeter Insert to RTX-1000 to DDJ-FLX4](images/01-routing.png)
 
-    RB --> VAIO --> INS
-    INS -- "7/8" --> FX
-    INS -- "9/10" --> CUE
-    FX --> A1
-    CUE --> A1
-    A1 --> FLX
-```
+<sub>Diagram source: [diagrams/01-routing.mmd](diagrams/01-routing.mmd)</sub>
 
 * rekordbox plays into **Voicemeeter Virtual ASIO** (8 channels): master on 1/2,
   headphone cue on 3/4. The Windows device "Voicemeeter Input" is not used: Windows
@@ -159,41 +141,9 @@ The routing manual, including how to do each step by hand, is in [ROUTING.md](RO
 
 ### 4.1 Layers
 
-```mermaid
-flowchart TB
-    subgraph APP ["App layer (JUCE)  src/plugin/"]
-        PROC["RtxAudioProcessor<br/>parameters, block entry, Link"]
-        ED["RtxAudioProcessorEditor<br/>UI, shortcuts, status line"]
-        LINK["LinkSync<br/>(Ableton Link, pimpl)"]
-    end
-    subgraph ENG ["Engine  src/engine/  (no JUCE)"]
-        E["Engine<br/>chain, true bypass, wet/dry,<br/>limiter, clock, AUTO BPM"]
-        S["FxSection interface"]
-    end
-    subgraph FX ["Effect sections  src/fx/  (no JUCE)"]
-        ISO["IsolateFx"]
-        SCN["SceneFx + StereoEcho"]
-        XP["XPadFx"]
-        REL["ReleaseFx"]
-    end
-    subgraph DSP ["DSP library  src/dsp/  (header-only, no JUCE)"]
-        D1["Biquad, LinkwitzRiley, DelayLine,<br/>SmoothedValue, SoftLimiter, Clock"]
-        D2["PitchShifter, Reverb, BitCrusher,<br/>Noise, Dynamics"]
-        D3["TempoTracker, BeatPhaseMeter"]
-    end
-    T["tests/  (85 tests, no JUCE)"]
+![Code layers](images/02-layers.png)
 
-    ED --> PROC
-    PROC --> E
-    PROC --> LINK
-    E --> S
-    S -. "implemented by" .-> ISO & SCN & XP & REL
-    ISO & SCN & XP & REL --> DSP
-    E --> DSP
-    T --> E
-    T --> FX
-    T --> DSP
-```
+<sub>Diagram source: [diagrams/02-layers.mmd](diagrams/02-layers.mmd)</sub>
 
 The key design decision: **everything that touches audio is plain C++20 with no JUCE
 dependency** (`src/dsp`, `src/fx`, `src/engine`, built as the static library
@@ -250,26 +200,9 @@ The engine owns the sections in chain order and passes every one of them the sam
 
 ## 5. Threads and real-time rules
 
-```mermaid
-flowchart LR
-    subgraph MSG ["Message thread (UI)"]
-        UI["Editor<br/>30 Hz timer: meters,<br/>status, BPM mirror"]
-        TMR["Processor timer 5 Hz:<br/>Link on/off"]
-    end
-    subgraph AUD ["Audio thread (ASIO callback)"]
-        PB["processBlock"]
-    end
-    PARAMS[("Parameters<br/>atomic floats")]
-    REQ[("Requests<br/>atomic flags/counters:<br/>tap, auto ramp, X-Pad touch,<br/>release, phase measure, nudge")]
-    DISP[("Display values<br/>atomics: BPM, beat, depth,<br/>peaks, CPU, lock state")]
+![Threads and how they communicate](images/03-threads.png)
 
-    UI -- "knob/button" --> PARAMS
-    UI -- "momentary actions" --> REQ
-    PARAMS -- "read each block" --> PB
-    REQ -- "exchange each block" --> PB
-    PB -- "store each block" --> DISP
-    DISP --> UI
-```
+<sub>Diagram source: [diagrams/03-threads.mmd](diagrams/03-threads.mmd)</sub>
 
 Rules enforced in the design:
 
@@ -288,53 +221,17 @@ Rules enforced in the design:
 
 ### 5.1 One audio block
 
-```mermaid
-sequenceDiagram
-    participant H as ASIO driver
-    participant P as RtxAudioProcessor
-    participant L as LinkSync
-    participant E as Engine
-    participant S as Sections
+![One audio block, step by step](images/04-audio-block.png)
 
-    H->>P: processBlock(4 channels)
-    P->>P: input peak (master only)
-    P->>E: forward parameters (atomics)
-    alt Link on and a peer connected
-        P->>L: capture(sample time, offset)
-        L-->>P: tempo, beat
-        P->>E: syncClock(tempo, beat)
-    end
-    P->>E: process(channels 1-2 only)
-    E->>E: taps, nudges, phase-measure requests
-    E->>E: tempo tracker + kick phase on dry input
-    alt fully bypassed
-        E-->>P: untouched (bit-identical)
-    else
-        E->>E: copy dry
-        E->>S: Isolate → Scene → X-Pad → Release
-        E->>E: wet/dry mix, limiter, bypass cross-fade
-    end
-    E-->>P: done (clock advanced)
-    P->>P: output peak, CPU load
-    Note over P: channels 3-4 (headphone cue) never touched
-```
+<sub>Diagram source: [diagrams/04-audio-block.mmd](diagrams/04-audio-block.mmd)</sub>
 
 ---
 
 ## 6. The engine and the signal chain
 
-```mermaid
-flowchart LR
-    IN(["Input<br/>master L/R"]) --> DRY["copy dry"]
-    DRY --> ISO["Isolate FX"] --> SCN["Scene FX"] --> XP["X-Pad FX"] --> REL["Release FX"]
-    REL --> MIX["master wet/dry<br/>(smoothed)"]
-    DRY -. dry .-> MIX
-    MIX --> LIM["soft limiter<br/>(switchable)"]
-    LIM --> BYP["bypass cross-fade<br/>10 ms"]
-    DRY -. dry .-> BYP
-    BYP --> OUT(["Output"])
-    IN -. "FX OFF: true bypass,<br/>nothing touched" .-> OUT
-```
+![Engine signal chain](images/05-signal-chain.png)
+
+<sub>Diagram source: [diagrams/05-signal-chain.mmd](diagrams/05-signal-chain.mmd)</sub>
 
 * **True bypass.** When FX is off and its 10 ms fade has finished, the engine returns
   without writing a single sample: the output is the input, byte for byte
@@ -358,38 +255,17 @@ flowchart LR
 All tempo-based behaviour (echo times, rolls, Trans chops, auto ramps, release lengths)
 reads one `dsp::Clock`: a tempo and a running beat position. Four things can drive it.
 
-```mermaid
-flowchart TB
-    LINKQ{"Link on and<br/>a peer connected?"}
-    AUTOQ{"AUTO BPM on?"}
-    LINKQ -- yes --> LINKD["Ableton Link:<br/>session tempo + beat<br/>(+ sync offset in ms)"]
-    LINKQ -- no --> AUTOQ
-    AUTOQ -- yes --> AUTOD["AUTO BPM:<br/>TempoTracker sets the tempo,<br/>BeatPhaseMeter keeps the grid on the kick"]
-    AUTOQ -- no --> MAN["Manual BPM / TAP<br/>(SYNC button aligns the phase once)"]
-    LINKD --> CLK[("Clock")]
-    AUTOD --> CLK
-    MAN --> CLK
-```
+![Clock and tempo sources](images/06-clock-sources.png)
+
+<sub>Diagram source: [diagrams/06-clock-sources.mmd](diagrams/06-clock-sources.mmd)</sub>
 
 ### 7.1 AUTO BPM (default)
 
 The DJ uses rekordbox normally, tempo faders included, and RTX-1000 follows **by ear**.
 
-```mermaid
-flowchart LR
-    X(["dry input<br/>(mono)"]) --> B1["kick band<br/>LP 150 Hz (×2)"]
-    X --> B2["hi-hat band<br/>HP 4 kHz"]
-    B1 --> F["onset strength per 5.3 ms hop:<br/>rise in log energy<br/>kick + 0.5 × hi-hat"]
-    B2 --> F
-    F --> W["6 s window<br/>Gaussian smoothing"]
-    W --> AC["autocorrelation at whole-frame lags<br/>(40 lags per audio block)"]
-    AC --> SC["score each tempo 70–180 BPM:<br/>correlation at 1, 2, 3, 4 beats<br/>(cubic interpolation)"]
-    SC --> CO["coarse: 0.5 BPM steps<br/>× preference for ~125 BPM"]
-    CO --> FI["fine: 0.01 BPM steps<br/>(no preference)"]
-    FI --> DEC["decision rules<br/>(state diagram below)"]
-    B1 --> K["kick share =<br/>energy below 150 Hz / total"]
-    K --> DEC
-```
+![AUTO BPM analysis pipeline](images/07-auto-bpm-pipeline.png)
+
+<sub>Diagram source: [diagrams/07-auto-bpm-pipeline.mmd](diagrams/07-auto-bpm-pipeline.mmd)</sub>
 
 Why each part is there:
 
@@ -403,20 +279,9 @@ Why each part is there:
 
 Decision rules, which mirror how a DJ actually changes tempo:
 
-```mermaid
-stateDiagram-v2
-    [*] --> Listening
-    Listening --> Locked: two analyses agree (within 1%)
-    state Locked {
-        [*] --> Check
-        Check --> Hold: no kick or bass (share below 0.2) - vocal part, breakdown
-        Check --> Follow: best tempo within 4 percent still explains the rhythm
-        Check --> JumpCandidate: another tempo clearly wins
-        Follow --> Check: over 0.3 BPM away = fader move, taken at once - else median of 5, moved only if 0.02 BPM or more
-        JumpCandidate --> Check: needs 6 analyses in a row (about 6 s), each with a kick
-        Hold --> Check: next analysis
-    }
-```
+![AUTO BPM decision states](images/08-auto-bpm-states.png)
+
+<sub>Diagram source: [diagrams/08-auto-bpm-states.mmd](diagrams/08-auto-bpm-states.mmd)</sub>
 
 Measured on test loops: locks in under 10 s; steady tempo varies **at most 0.03 BPM**
 (98–174 BPM, and 130 BPM with a 16-second vocal part pulsing at 104); within 0.05 BPM
@@ -457,15 +322,9 @@ adopted it, pulling a 130 BPM deck down to 120. Hence:
 
 ### 8.1 Isolate FX
 
-```mermaid
-flowchart LR
-    IN(["in"]) --> SPL["LR4 crossovers<br/>250 Hz / 2.5 kHz"]
-    SPL --> LO["LOW"] & MI["MID"] & HI["HI"]
-    LO --> FXL["effect if selected"] --> GL["level: kill … +6 dB"]
-    MI --> FXM["effect if selected"] --> GM["level"]
-    HI --> FXH["effect if selected"] --> GH["level"]
-    GL & GM & GH --> SUM["Σ"] --> OUT(["out"])
-```
+![Isolate FX signal flow](images/09-isolate-fx.png)
+
+<sub>Diagram source: [diagrams/09-isolate-fx.mmd](diagrams/09-isolate-fx.mmd)</sub>
 
 * **Crossovers:** 4th-order Linkwitz-Riley. The low band gets the all-pass of the upper
   crossover, so LOW + MID + HIGH sums flat (within 0.01 dB in tests).
@@ -506,14 +365,9 @@ per sub-block.
 
 ### 8.3 X-Pad FX
 
-```mermaid
-flowchart LR
-    STRIP["strip zone 1/1 … 1/16<br/>(latch or hold)"] --> SCHED["roll scheduler<br/>quantized to the grid"]
-    SCHED -- "drum source" --> V["8 voices<br/>pitch, decay, filter, level"]
-    SCHED -- "Beat Repeat" --> CAP["capture the music<br/>loop the slice"]
-    V --> SUM["+ music"]
-    CAP --> SUM
-```
+![X-Pad FX signal flow](images/10-xpad-fx.png)
+
+<sub>Diagram source: [diagrams/10-xpad-fx.mmd](diagrams/10-xpad-fx.mmd)</sub>
 
 * **Sounds:** Kick, Snare, Clap and Hi-Hat are **synthesised in code** at the device
   sample rate (original, no samples), with per-sound level, pitch (±12 st), decay and
@@ -609,17 +463,9 @@ input and output channels 7–10 (bitmask `1111000000`).
 
 ## 11. Build, dependencies and tooling
 
-```mermaid
-flowchart LR
-    CM["CMakeLists.txt"] --> ENGL["rtx_engine<br/>(static lib, C++20, PIC)"]
-    CM --> TST["rtx_tests<br/>(no JUCE)"]
-    CM --> PLG["RTX1000<br/>Standalone .exe + VST3"]
-    JUCE["JUCE 8.0.9<br/>(FetchContent)"] --> PLG
-    LINKL["Ableton Link 3.1.5<br/>+ asio-standalone<br/>(FetchContent)"] --> PLG
-    ASIO["Steinberg ASIO SDK 2.3.4<br/>third_party/asiosdk<br/>(git-ignored)"] -. "-DRTX_ASIO_SDK_DIR" .-> PLG
-    ENGL --> TST
-    ENGL --> PLG
-```
+![Build and dependencies](images/11-build-deps.png)
+
+<sub>Diagram source: [diagrams/11-build-deps.mmd](diagrams/11-build-deps.mmd)</sub>
 
 | Item | Choice |
 |---|---|
@@ -697,23 +543,9 @@ measured; that needs a loopback cable.
 
 ## 14. Technical decisions over time
 
-```mermaid
-timeline
-    title RTX-1000 on 24 November 2026 (commit times)
-    01h27 : Project setup - JUCE + CMake, JUCE-free engine, true bypass, CI
-    12h12 : Core DSP library complete
-    12h27 : Scene FX
-    12h35 : Isolate FX
-    15h13 : X-Pad FX - first build on the Windows laptop
-    15h34 : Release FX
-    16h25 : Voicemeeter route working, ASIO build
-    17h07 : Ableton Link, X-Pad latch
-    17h34 : SYNC - kick phase measurement
-    18h13 : AUTO BPM, Link off by default
-    18h29 : Hold tempo in vocal parts
-    18h53 : Tempo spread at most 0.03 BPM
-    19h48 : Cue through RTX-1000 - headphones and speakers in sync
-```
+![Timeline of technical decisions](images/12-decision-timeline.png)
+
+<sub>Diagram source: [diagrams/12-decision-timeline.mmd](diagrams/12-decision-timeline.mmd)</sub>
 
 | When (commit) | Decision | Alternatives considered | Why |
 |---|---|---|---|

@@ -1,0 +1,12 @@
+stateDiagram-v2
+    [*] --> Listening
+    Listening --> Locked: two analyses agree (within 1%)
+    state Locked {
+        [*] --> Check
+        Check --> Hold: no kick or bass (share below 0.2) - vocal part, breakdown
+        Check --> Follow: best tempo within 4 percent still explains the rhythm
+        Check --> JumpCandidate: another tempo clearly wins
+        Follow --> Check: over 0.3 BPM away = fader move, taken at once - else median of 5, moved only if 0.02 BPM or more
+        JumpCandidate --> Check: needs 6 analyses in a row (about 6 s), each with a kick
+        Hold --> Check: next analysis
+    }

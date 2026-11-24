@@ -1,0 +1,7 @@
+flowchart LR
+    IN(["in"]) --> SPL["LR4 crossovers<br/>250 Hz / 2.5 kHz"]
+    SPL --> LO["LOW"] & MI["MID"] & HI["HI"]
+    LO --> FXL["effect if selected"] --> GL["level: kill … +6 dB"]
+    MI --> FXM["effect if selected"] --> GM["level"]
+    HI --> FXH["effect if selected"] --> GH["level"]
+    GL & GM & GH --> SUM["Σ"] --> OUT(["out"])

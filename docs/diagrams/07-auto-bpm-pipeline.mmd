@@ -1,0 +1,13 @@
+flowchart LR
+    X(["dry input<br/>(mono)"]) --> B1["kick band<br/>LP 150 Hz (×2)"]
+    X --> B2["hi-hat band<br/>HP 4 kHz"]
+    B1 --> F["onset strength per 5.3 ms hop:<br/>rise in log energy<br/>kick + 0.5 × hi-hat"]
+    B2 --> F
+    F --> W["6 s window<br/>Gaussian smoothing"]
+    W --> AC["autocorrelation at whole-frame lags<br/>(40 lags per audio block)"]
+    AC --> SC["score each tempo 70–180 BPM:<br/>correlation at 1, 2, 3, 4 beats<br/>(cubic interpolation)"]
+    SC --> CO["coarse: 0.5 BPM steps<br/>× preference for ~125 BPM"]
+    CO --> FI["fine: 0.01 BPM steps<br/>(no preference)"]
+    FI --> DEC["decision rules<br/>(state diagram below)"]
+    B1 --> K["kick share =<br/>energy below 150 Hz / total"]
+    K --> DEC
