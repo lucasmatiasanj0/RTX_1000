@@ -1,0 +1,10 @@
+build/
+build-*/
+out/
+.vs/
+.vscode/
+.idea/
+*.user
+CMakeUserPresets.json
+# Steinberg ASIO SDK is not redistributed; keep a local copy outside the repo or here:
+third_party/asiosdk/

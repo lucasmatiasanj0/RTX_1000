@@ -1,0 +1,82 @@
+#pragma once
+
+#include "FxSection.h"
+#include "../dsp/Clock.h"
+#include "../dsp/SmoothedValue.h"
+#include "../dsp/SoftLimiter.h"
+
+#include <atomic>
+#include <memory>
+#include <vector>
+
+namespace rtx
+{
+
+/**
+ * The complete audio engine, independent of JUCE so it can be unit tested and
+ * reused by both the standalone app and the VST3.
+ *
+ * Threading: setters marked [audio] must be called from the audio thread (the
+ * plug-in processor forwards its atomic parameters at the start of each block).
+ * requestTap() and getDisplayedBpm() are safe from any thread.
+ */
+class Engine
+{
+public:
+    static constexpr int kMaxChannels = 2;
+    static constexpr double kSmoothingSeconds = 0.010; // 10 ms, inside the 5–20 ms spec
+
+    Engine();
+
+    void prepare (double sampleRate, int maxBlockSize, int numChannels);
+    void reset() noexcept;
+
+    // [audio] setters
+    void setBypassed (bool shouldBypass) noexcept;
+    void setMix (float wet01) noexcept;
+    void setLimiterEnabled (bool enabled) noexcept { limiterEnabled = enabled; }
+    void setBpm (double bpm) noexcept;
+
+    // any thread
+    void requestTap() noexcept { pendingTaps.fetch_add (1, std::memory_order_relaxed); }
+    double getDisplayedBpm() const noexcept { return displayedBpm.load (std::memory_order_relaxed); }
+    float getLimiterGain() const noexcept { return limiterGainDisplay.load (std::memory_order_relaxed); }
+    double getDisplayedBeatPosition() const noexcept { return displayedBeat.load (std::memory_order_relaxed); }
+
+    /**
+     * Process in place. When fully bypassed the buffer is left untouched, so the
+     * output is bit-identical to the input (true bypass).
+     */
+    void process (float* const* channels, int numChannels, int numSamples) noexcept;
+
+    bool isFullyBypassed() const noexcept { return bypassAmount.getTarget() >= 1.0f && ! bypassAmount.isSmoothing(); }
+
+    /** [audio] The clock itself; UI threads use the getDisplayed*() accessors instead. */
+    const dsp::Clock& getClock() const noexcept { return clock; }
+
+    /** Sections are appended in chain order before prepare(); see FxSection.h. */
+    void addSection (std::unique_ptr<FxSection> section) { sections.push_back (std::move (section)); }
+
+private:
+    void processChunk (float* const* channels, int numCh, int numSamples) noexcept;
+
+    double sampleRate = 48000.0;
+    int maxBlock = 0;
+    int preparedChannels = 0;
+
+    dsp::Clock clock;
+    dsp::SmoothedValue bypassAmount { 0.0f }; // 0 = effects active, 1 = bypassed
+    dsp::SmoothedValue mix { 1.0f };
+    dsp::SoftLimiter limiter;
+    bool limiterEnabled = true;
+
+    std::vector<std::unique_ptr<FxSection>> sections;
+    std::vector<std::vector<float>> dryBuffers;
+
+    std::atomic<int> pendingTaps { 0 };
+    std::atomic<double> displayedBpm { 128.0 };
+    std::atomic<float> limiterGainDisplay { 1.0f };
+    std::atomic<double> displayedBeat { 0.0 };
+};
+
+} // namespace rtx

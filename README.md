@@ -1,1 +1,70 @@
-# RTX_1000
+# RTX-1000
+
+A native Windows desktop remix-effects station for DJs, modelled on the workflow of
+a hardware remix station: Scene FX (Build Up / Break Down), Isolate FX, X-Pad FX
+and Release FX, all locked to a shared BPM clock. It processes rekordbox's live
+output with very low latency. With effects off it is a true bypass, bit-identical
+to the input.
+
+Built with C++20 and [JUCE](https://juce.com) as a **standalone .exe** and a
+**VST3** from one codebase. The artwork is original, with no third-party logos or names.
+
+- How to route rekordbox → app → DDJ-FLX4: [docs/ROUTING.md](docs/ROUTING.md)
+- Plan and status: [docs/ROADMAP.md](docs/ROADMAP.md)
+
+## Layout
+
+```
+src/dsp/      JUCE-free DSP building blocks (header-only)
+src/engine/   Engine: chain, true bypass, wet/dry, limiter, clock (JUCE-free)
+src/plugin/   JUCE AudioProcessor + editor (Standalone and VST3)
+tests/        Unit tests for DSP and engine (no JUCE needed)
+```
+
+Real-time rules on the audio thread: no allocation, locks, file I/O or logging.
+Parameters are atomics, and every control is smoothed (10 ms).
+
+## Build (Windows)
+
+Requirements: Visual Studio 2022 (Desktop C++), CMake ≥ 3.22, Git. JUCE is
+fetched automatically.
+
+```bat
+cmake -S . -B build -A x64
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+```
+
+Output:
+
+- `build/RTX1000_artefacts/Release/Standalone/RTX-1000.exe`
+- `build/RTX1000_artefacts/Release/VST3/RTX-1000.vst3`
+
+### Enabling ASIO
+
+The Steinberg ASIO SDK is not in the repo. To enable ASIO:
+
+1. Download the SDK from Steinberg.
+2. Point CMake at it:
+
+```bat
+cmake -S . -B build -A x64 -DRTX_ASIO_SDK_DIR=C:/path/to/asiosdk
+```
+
+Without it the app uses WASAPI.
+
+## Tests only (any OS, no JUCE)
+
+```sh
+cmake -S . -B build-tests -DRTX_BUILD_PLUGIN=OFF
+cmake --build build-tests
+./build-tests/rtx_tests          # or: ctest --test-dir build-tests
+```
+
+## Keyboard shortcuts
+
+| Key | Action |
+|---|---|
+| F | FX on / true bypass |
+| L | Output limiter on / off |
+| T or Space | Tap tempo |
