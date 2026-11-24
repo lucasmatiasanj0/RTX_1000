@@ -5,6 +5,7 @@
 #include "../dsp/Clock.h"
 #include "../dsp/SmoothedValue.h"
 #include "../dsp/SoftLimiter.h"
+#include "../dsp/TempoTracker.h"
 
 #include <atomic>
 #include <memory>
@@ -39,6 +40,16 @@ public:
     void setBpm (double bpm) noexcept;
     /** [audio] Follow an external clock for this block (call before process). */
     void syncClock (double bpm, double beatPosition) noexcept;
+
+    /**
+     * [audio] AUTO BPM: follow the tempo detected in the music and keep the grid on
+     * its kick. Ignored for any block where syncClock() drives the clock (Link).
+     */
+    void setAutoTempo (bool on) noexcept { autoTempo = on; }
+
+    // any thread
+    bool isAutoTempoActive() const noexcept { return autoTempoActive.load (std::memory_order_relaxed); }
+    bool isTempoLocked() const noexcept { return tempoLocked.load (std::memory_order_relaxed); }
 
     // any thread
     void requestTap() noexcept { pendingTaps.fetch_add (1, std::memory_order_relaxed); }
@@ -92,6 +103,11 @@ private:
     std::atomic<double> displayedBeat { 0.0 };
 
     dsp::BeatPhaseMeter phaseMeter;
+    dsp::TempoTracker tempoTracker;
+    bool autoTempo = false; // the app turns it on via its AUTO BPM parameter
+    bool externalThisBlock = false;
+    bool continuousPhase = false; // the running phase measurement is AUTO BPM's own
+    std::atomic<bool> autoTempoActive { false }, tempoLocked { false };
     std::vector<float> monoScratch;
     std::atomic<bool> phaseRequest { false };
     std::atomic<int> measureState { 0 };

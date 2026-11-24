@@ -20,8 +20,12 @@ public:
     LinkSync();
     ~LinkSync();
 
-    /** Message thread only (Link::enable is not real-time safe). */
-    void setEnabled (bool on);
+    /**
+     * Message thread only (Link::enable is not real-time safe). When switching on,
+     * `currentBpm` becomes our proposal if we start a session, so we never impose
+     * an arbitrary default on rekordbox (a joining peer adopts the session tempo).
+     */
+    void setEnabled (bool on, double currentBpm);
 
     // any thread
     bool isEnabled() const;

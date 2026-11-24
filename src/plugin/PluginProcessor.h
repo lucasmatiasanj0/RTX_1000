@@ -21,6 +21,7 @@ namespace ParamIDs
     inline constexpr const char* limiterOn = "limiterOn";
     inline constexpr const char* bpm       = "bpm";
     inline constexpr const char* linkOn    = "linkOn";
+    inline constexpr const char* autoBpm   = "autoBpm";
     inline constexpr const char* linkOffset = "linkOffsetMs";
 
     inline constexpr const char* sceneOn     = "sceneOn";
@@ -126,6 +127,7 @@ private:
     float lastBpmParam = -1.0f;
 
     std::atomic<float>* linkOnParam = nullptr;
+    std::atomic<float>* autoBpmParam = nullptr;
     std::atomic<float>* linkOffsetParam = nullptr;
    #if RTX_WITH_LINK
     LinkSync link;

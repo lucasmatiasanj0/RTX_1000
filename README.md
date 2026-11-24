@@ -82,4 +82,4 @@ cmake --build build-tests
 | X | X-Pad FX on / off |
 | 6 / 7 / 8 / 9 / 0 | X-Pad roll at 1/1, 1/2, 1/4, 1/8, 1/16 beat. LATCH on (default): press to start, press again to stop. LATCH off: rolls while held |
 | R | RELEASE: play the release effect and clear all other effects |
-| A | AUTO SYNC: listen to the kick for a few beats and line the beat grid up with it |
+| A | SYNC: listen to the kick for a few beats and line the beat grid up with it (AUTO BPM does this continuously) |

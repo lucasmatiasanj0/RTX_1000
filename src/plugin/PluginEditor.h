@@ -91,7 +91,8 @@ private:
     juce::TextButton limiterButton { "LIMITER" };
     juce::TextButton tapButton { "TAP" };
     juce::TextButton linkButton { "LINK" };
-    juce::TextButton autoSyncButton { "AUTO" };
+    juce::TextButton autoSyncButton { "SYNC" };
+    juce::TextButton autoBpmButton { "AUTO" };
     bool autoSyncRunning = false;
     juce::String syncMessage;
     juce::uint32 syncMessageUntil = 0;
@@ -142,7 +143,7 @@ private:
     PeakMeter inMeter, outMeter;
     juce::Label inLabel { {}, "IN" }, outLabel { {}, "OUT" };
 
-    std::unique_ptr<ButtonAttachment> fxOnAttachment, limiterAttachment, linkAttachment;
+    std::unique_ptr<ButtonAttachment> fxOnAttachment, limiterAttachment, linkAttachment, autoBpmAttachment;
     std::unique_ptr<SliderAttachment> linkOffsetAttachment;
     std::unique_ptr<SliderAttachment> mixAttachment, bpmAttachment, sceneAttachment;
     std::unique_ptr<ButtonAttachment> sceneOnAttachment, isoOnAttachment;

@@ -26,10 +26,18 @@ LinkSync::~LinkSync()
     impl->link.enable (false);
 }
 
-void LinkSync::setEnabled (bool on)
+void LinkSync::setEnabled (bool on, double currentBpm)
 {
-    if (impl->link.isEnabled() != on)
-        impl->link.enable (on);
+    if (impl->link.isEnabled() == on)
+        return;
+
+    if (on && currentBpm > 0.0)
+    {
+        auto state = impl->link.captureAppSessionState();
+        state.setTempo (currentBpm, impl->link.clock().micros());
+        impl->link.commitAppSessionState (state);
+    }
+    impl->link.enable (on);
 }
 
 bool LinkSync::isEnabled() const { return impl->link.isEnabled(); }

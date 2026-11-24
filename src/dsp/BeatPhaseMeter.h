@@ -44,8 +44,10 @@ public:
         state = State::idle;
     }
 
-    void start() noexcept
+    /** Begin a measurement that ends after `wanted` kicks (or the timeout). */
+    void start (int wanted = kWantedOnsets) noexcept
     {
+        wantedOnsets = std::max (wanted, kMinOnsets);
         lowPass1.reset();
         lowPass2.reset();
         env = slow = 0.0f;
@@ -92,7 +94,7 @@ public:
         }
 
         beatsElapsed += numSamples / samplesPerBeat;
-        if (onsets >= kWantedOnsets || beatsElapsed >= kTimeoutBeats)
+        if (onsets >= wantedOnsets || beatsElapsed >= kTimeoutBeats)
             finish();
     }
 
@@ -117,7 +119,7 @@ private:
     float env = 0.0f, slow = 0.0f;
 
     double sumCos = 0.0, sumSin = 0.0;
-    int onsets = 0;
+    int onsets = 0, wantedOnsets = kWantedOnsets;
     double beatsElapsed = 0.0;
     double lastOnsetBeat = -1.0e9;
 

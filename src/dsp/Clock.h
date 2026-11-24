@@ -67,6 +67,9 @@ public:
     double getBeatPosition() const noexcept { return beatPosition; }
     double getBeatPhase() const noexcept { return beatPosition - std::floor (beatPosition); }
 
+    /** Exact tempo from detection (no 0.1 rounding, wide range); the beat position carries on. */
+    void setTempo (double exactBpm) noexcept { bpm = std::clamp (exactBpm, 20.0, 999.0); }
+
     /**
      * Follow an external clock (Ableton Link): exact tempo, no rounding, and the
      * beat position the external source reports for the start of this block.

@@ -23,6 +23,8 @@ void Engine::prepare (double newSampleRate, int maxBlockSize, int numChannels)
                        std::vector<float> (static_cast<std::size_t> (maxBlockSize), 0.0f));
 
     phaseMeter.prepare (sampleRate);
+    tempoTracker.prepare (sampleRate);
+    continuousPhase = false;
     monoScratch.assign (static_cast<std::size_t> (std::max (maxBlockSize, 1)), 0.0f);
     measureState.store (static_cast<int> (PhaseMeasure::idle), std::memory_order_release);
 
@@ -71,6 +73,7 @@ void Engine::setBpm (double bpm) noexcept
 
 void Engine::syncClock (double bpm, double beatPosition) noexcept
 {
+    externalThisBlock = true;
     clock.syncTo (bpm, beatPosition);
     displayedBpm.store (clock.getBpm(), std::memory_order_relaxed);
 }
@@ -88,8 +91,11 @@ void Engine::process (float* const* channels, int numChannels, int numSamples) n
     if (phaseRequest.exchange (false, std::memory_order_relaxed))
     {
         phaseMeter.start();
+        continuousPhase = false;
         measureState.store (static_cast<int> (PhaseMeasure::measuring), std::memory_order_release);
     }
+
+    autoTempoActive.store (autoTempo && ! externalThisBlock, std::memory_order_relaxed);
 
     const int numCh = std::min ({ numChannels, preparedChannels, kMaxChannels });
 
@@ -104,12 +110,15 @@ void Engine::process (float* const* channels, int numChannels, int numSamples) n
     }
 
     displayedBeat.store (clock.getBeatPosition(), std::memory_order_relaxed);
+    displayedBpm.store (clock.getBpm(), std::memory_order_relaxed);
+    tempoLocked.store (tempoTracker.isLocked(), std::memory_order_relaxed);
+    externalThisBlock = false; // syncClock() must be called again for the next block
 }
 
 void Engine::processChunk (float* const* channels, int numCh, int numSamples) noexcept
 {
-    // AUTO SYNC listens to the dry input (also while bypassed).
-    if (phaseMeter.getState() == dsp::BeatPhaseMeter::State::measuring && numCh > 0)
+    // Tempo detection and AUTO SYNC listen to the dry input (also while bypassed).
+    if (numCh > 0)
     {
         for (int i = 0; i < numSamples; ++i)
         {
@@ -118,15 +127,43 @@ void Engine::processChunk (float* const* channels, int numCh, int numSamples) no
                 sum += channels[ch][i];
             monoScratch[static_cast<std::size_t> (i)] = sum / static_cast<float> (numCh);
         }
-        phaseMeter.process (monoScratch.data(), numSamples, clock.getBeatPosition(), clock.samplesPerBeat());
 
-        if (phaseMeter.getState() != dsp::BeatPhaseMeter::State::measuring)
+        // AUTO BPM: the tracker always listens (so it is ready if Link drops out);
+        // its tempo is used only when nothing external drives the clock.
+        tempoTracker.process (monoScratch.data(), numSamples);
+        const bool autoActive = autoTempo && ! externalThisBlock;
+        if (tempoTracker.consumeNewEstimate() && autoActive)
+            clock.setTempo (tempoTracker.getBpm());
+
+        // Keep the grid on the kick: re-measure the phase continuously once locked.
+        if (autoActive && tempoTracker.isLocked() && phaseMeter.getState() != dsp::BeatPhaseMeter::State::measuring)
         {
-            measuredPhase.store (phaseMeter.getPhase(), std::memory_order_relaxed);
-            measuredConfidence.store (phaseMeter.getConfidence(), std::memory_order_relaxed);
-            measureState.store (static_cast<int> (phaseMeter.getState() == dsp::BeatPhaseMeter::State::done
-                                                      ? PhaseMeasure::done : PhaseMeasure::failed),
-                                std::memory_order_release);
+            phaseMeter.start (8);
+            continuousPhase = true;
+        }
+
+        if (phaseMeter.getState() == dsp::BeatPhaseMeter::State::measuring)
+        {
+            phaseMeter.process (monoScratch.data(), numSamples, clock.getBeatPosition(), clock.samplesPerBeat());
+
+            if (phaseMeter.getState() != dsp::BeatPhaseMeter::State::measuring)
+            {
+                const bool ok = phaseMeter.getState() == dsp::BeatPhaseMeter::State::done;
+
+                // In AUTO BPM mode the engine applies the correction itself (mostly, to
+                // stay smooth); otherwise the UI applies a manual AUTO SYNC result.
+                if (ok && autoActive)
+                    clock.nudge (-0.8 * phaseMeter.getPhase());
+
+                if (! continuousPhase || autoActive)
+                {
+                    measuredPhase.store (phaseMeter.getPhase(), std::memory_order_relaxed);
+                    measuredConfidence.store (phaseMeter.getConfidence(), std::memory_order_relaxed);
+                    measureState.store (static_cast<int> (ok ? PhaseMeasure::done : PhaseMeasure::failed),
+                                        std::memory_order_release);
+                }
+                continuousPhase = false;
+            }
         }
     }
 

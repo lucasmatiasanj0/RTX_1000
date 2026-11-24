@@ -33,6 +33,7 @@ RtxAudioProcessor::RtxAudioProcessor()
     limiterParam = state.getRawParameterValue (ParamIDs::limiterOn);
     bpmParam     = state.getRawParameterValue (ParamIDs::bpm);
     linkOnParam     = state.getRawParameterValue (ParamIDs::linkOn);
+    autoBpmParam    = state.getRawParameterValue (ParamIDs::autoBpm);
     linkOffsetParam = state.getRawParameterValue (ParamIDs::linkOffset);
 
     sceneOnParam     = state.getRawParameterValue (ParamIDs::sceneOn);
@@ -91,7 +92,7 @@ RtxAudioProcessor::RtxAudioProcessor()
 void RtxAudioProcessor::timerCallback()
 {
    #if RTX_WITH_LINK
-    link.setEnabled (linkOnParam->load() >= 0.5f);
+    link.setEnabled (linkOnParam->load() >= 0.5f, engine.getDisplayedBpm());
     linkEnabled.store (link.isEnabled(), std::memory_order_relaxed);
     linkPeers.store (static_cast<int> (link.numPeers()), std::memory_order_relaxed);
    #endif
@@ -134,7 +135,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout RtxAudioProcessor::createLay
                                                        NormalisableRange<float> (70.0f, 180.0f, 0.1f), 128.0f,
                                                        AudioParameterFloatAttributes().withStringFromValueFunction (
                                                            [] (float v, int) { return String (v, 1); })));
-    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::linkOn, 1 }, "Link", true));
+    // Link is off by default: in rekordbox, Link makes the decks follow the session tempo.
+    // AUTO BPM (on by default) follows the music instead and leaves rekordbox free.
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::linkOn, 1 }, "Link", false));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::autoBpm, 1 }, "Auto BPM", true));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::linkOffset, 1 }, "Link Sync Offset",
                                                        NormalisableRange<float> (-250.0f, 250.0f, 1.0f), 0.0f,
                                                        AudioParameterFloatAttributes().withLabel ("ms").withStringFromValueFunction (
@@ -243,6 +247,7 @@ void RtxAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     // Apply current parameter values without ramps.
     lastBpmParam = -1.0f;
     forwardParameters();
+    engine.setBpm (bpmParam->load()); // starting tempo, also with AUTO BPM (until it locks)
     engine.reset();
 
     samplesProcessed = 0.0;
@@ -316,11 +321,16 @@ void RtxAudioProcessor::forwardParameters() noexcept
     engine.setMix (mixParam->load (relaxed));
     engine.setLimiterEnabled (limiterParam->load (relaxed) >= 0.5f);
 
-    // Only push BPM when the parameter itself moved, so tap tempo isn't overwritten.
+    // AUTO BPM: the engine follows the music; the BPM parameter only mirrors it.
+    const bool autoBpm = autoBpmParam->load (relaxed) >= 0.5f;
+    engine.setAutoTempo (autoBpm);
+
+    // Manual: push BPM only when the parameter itself moved, so tap tempo isn't overwritten.
     if (const float bpm = bpmParam->load (relaxed); bpm != lastBpmParam)
     {
         lastBpmParam = bpm;
-        engine.setBpm (bpm);
+        if (! autoBpm)
+            engine.setBpm (bpm);
     }
 
     isolate->setEnabled (isoOnParam->load (relaxed) >= 0.5f);

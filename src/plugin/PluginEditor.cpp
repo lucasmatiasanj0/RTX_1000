@@ -206,9 +206,14 @@ RtxAudioProcessorEditor::RtxAudioProcessorEditor (RtxAudioProcessor& p)
     linkOffsetSlider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 56, 24);
     linkOffsetSlider.setTooltip ("Link sync offset: if the X-Pad hits land early, raise it; if late, lower it");
     addAndMakeVisible (linkOffsetSlider);
-    autoSyncButton.setTooltip ("AUTO SYNC (A): listens to the kick drum for a few beats and lines the beat grid up with it");
+    autoSyncButton.setTooltip ("SYNC (A): listens to the kick drum for a few beats and lines the beat grid up with it");
     autoSyncButton.onClick = [this] { startAutoSync(); };
     addAndMakeVisible (autoSyncButton);
+
+    autoBpmButton.setClickingTogglesState (true);
+    autoBpmButton.setTooltip ("AUTO BPM: detect the tempo from the music and keep the beat grid on its kick. "
+                              "Change tempo freely in rekordbox; RTX-1000 follows. TAP switches it off.");
+    addAndMakeVisible (autoBpmButton);
 
     mixKnob.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 70, 20);
     addAndMakeVisible (mixKnob);
@@ -404,6 +409,7 @@ RtxAudioProcessorEditor::RtxAudioProcessorEditor (RtxAudioProcessor& p)
     mixAttachment     = std::make_unique<SliderAttachment> (s, ParamIDs::mix, mixKnob);
     bpmAttachment     = std::make_unique<SliderAttachment> (s, ParamIDs::bpm, bpmSlider);
     linkAttachment       = std::make_unique<ButtonAttachment> (s, ParamIDs::linkOn, linkButton);
+    autoBpmAttachment    = std::make_unique<ButtonAttachment> (s, ParamIDs::autoBpm, autoBpmButton);
     linkOffsetAttachment = std::make_unique<SliderAttachment> (s, ParamIDs::linkOffset, linkOffsetSlider);
 
     setWantsKeyboardFocus (true);
@@ -429,6 +435,9 @@ RtxAudioProcessorEditor::~RtxAudioProcessorEditor()
 
 void RtxAudioProcessorEditor::tap()
 {
+    // Tapping means "I set the tempo": AUTO BPM steps aside.
+    if (autoBpmButton.getToggleState())
+        autoBpmButton.setToggleState (false, juce::sendNotificationSync);
     processor.getEngine().requestTap();
 }
 
@@ -514,7 +523,12 @@ void RtxAudioProcessorEditor::updateAutoSync()
     const double beatMs = 60000.0 / std::max (engine.getDisplayedBpm(), 1.0);
     const double shiftMs = phase * beatMs;
 
-    if (processor.isLinkFollowing())
+    if (engine.isAutoTempoActive())
+    {
+        // AUTO BPM applies its own phase corrections; just report.
+        syncMessage = "SYNC: kick found " + juce::String (juce::roundToInt (shiftMs)) + " ms off - AUTO BPM keeps the grid on it";
+    }
+    else if (processor.isLinkFollowing())
     {
         // Link: move our grid later by the measured amount via the sync offset.
         if (auto* p = processor.getState().getParameter (ParamIDs::linkOffset))
@@ -677,11 +691,14 @@ void RtxAudioProcessorEditor::timerCallback()
     autoSyncButton.setToggleState (autoSyncRunning, juce::dontSendNotification);
 
     juce::String linkText;
+    if (engine.isAutoTempoActive())
+        linkText = engine.isTempoLocked() ? " | AUTO BPM: locked " + juce::String (engine.getDisplayedBpm(), 2)
+                                          : " | AUTO BPM: listening...";
    #if RTX_WITH_LINK
     if (processor.isLinkFollowing())
-        linkText = " | LINK: following " + juce::String (engine.getDisplayedBpm(), 1) + " BPM";
+        linkText += " | LINK: following " + juce::String (engine.getDisplayedBpm(), 1) + " BPM";
     else if (processor.isLinkEnabled())
-        linkText = processor.getLinkPeers() > 0 ? " | LINK: connected, starting" : " | LINK: waiting for rekordbox";
+        linkText += processor.getLinkPeers() > 0 ? " | LINK: connected, starting" : " | LINK: waiting for rekordbox";
    #endif
 
     if (juce::Time::getMillisecondCounter() < syncMessageUntil)
@@ -770,15 +787,16 @@ void RtxAudioProcessorEditor::resized()
     { return bounds.getProportion (juce::Rectangle<float> (x, y, w, h)); };
 
     // Header controls
-    linkButton.setBounds (prop (0.155f, 0.025f, 0.055f, 0.065f));
-    linkOffsetSlider.setBounds (prop (0.213f, 0.025f, 0.075f, 0.065f));
-    autoSyncButton.setBounds (prop (0.291f, 0.025f, 0.055f, 0.065f));
-    linkOffsetSlider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, juce::roundToInt (46 * scale), juce::roundToInt (24 * scale));
+    linkButton.setBounds (prop (0.155f, 0.025f, 0.05f, 0.065f));
+    linkOffsetSlider.setBounds (prop (0.208f, 0.025f, 0.088f, 0.065f));
+    autoSyncButton.setBounds (prop (0.299f, 0.025f, 0.047f, 0.065f));
+    linkOffsetSlider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, juce::roundToInt (60 * scale), juce::roundToInt (24 * scale));
     fxOnButton.setBounds (prop (0.35f, 0.025f, 0.08f, 0.065f));
     limiterButton.setBounds (prop (0.44f, 0.025f, 0.08f, 0.065f));
     bpmLabel.setBounds (prop (0.53f, 0.025f, 0.05f, 0.065f));
-    bpmSlider.setBounds (prop (0.58f, 0.025f, 0.20f, 0.065f));
-    tapButton.setBounds (prop (0.82f, 0.025f, 0.08f, 0.065f));
+    bpmSlider.setBounds (prop (0.575f, 0.025f, 0.165f, 0.065f));
+    autoBpmButton.setBounds (prop (0.745f, 0.025f, 0.06f, 0.065f));
+    tapButton.setBounds (prop (0.835f, 0.025f, 0.07f, 0.065f));
 
     // Isolate FX panel
     {

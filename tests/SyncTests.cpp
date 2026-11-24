@@ -2,6 +2,7 @@
 #include "TestSignals.h"
 
 #include "../src/dsp/BeatPhaseMeter.h"
+#include "../src/dsp/TempoTracker.h"
 #include "../src/engine/Engine.h"
 
 using namespace rtx;
@@ -29,6 +30,53 @@ std::vector<float> kicks (double phaseBeats, int beats)
         }
     }
     return x;
+}
+
+/**
+ * A simple dance loop at any tempo: kick on every beat (+ phase), a short bright
+ * hi-hat on every off-beat, light noise. `bpmAt(seconds)` may change over time.
+ */
+template <typename TempoFn>
+std::vector<float> danceLoop (TempoFn bpmAt, double seconds, double phaseBeats)
+{
+    auto x = noise (static_cast<int> (seconds * kFs), 7u, 0.01f);
+    auto hat = noise (static_cast<int> (0.03 * kFs), 8u, 0.15f);
+    dsp::Biquad hp;
+    hp.setCoefficients (dsp::BiquadCoefficients::highPass (kFs, 6000.0, 0.7));
+    for (auto& h : hat) h = hp.processSample (h);
+
+    auto addAt = [&] (double t, bool kick)
+    {
+        const auto start = static_cast<std::size_t> (t * kFs);
+        const std::size_t len = kick ? static_cast<std::size_t> (0.25 * kFs) : hat.size();
+        for (std::size_t i = 0; i < len && start + i < x.size(); ++i)
+        {
+            const double u = static_cast<double> (i) / kFs;
+            x[start + i] += kick ? static_cast<float> (0.8 * std::sin (2.0 * std::numbers::pi * 55.0 * u) * std::exp (-u / 0.08))
+                                 : hat[i] * static_cast<float> (std::exp (-u / 0.01));
+        }
+    };
+
+    // Walk the beats with the (possibly changing) tempo.
+    double t = phaseBeats * 60.0 / bpmAt (0.0);
+    while (t < seconds)
+    {
+        const double beat = 60.0 / bpmAt (t);
+        addAt (t, true);
+        addAt (t + 0.5 * beat, false);
+        t += beat;
+    }
+    return x;
+}
+
+/** Run the tracker over a signal; returns the BPM it locked to (0 if none). */
+double trackTempo (const std::vector<float>& x, std::size_t from = 0, std::size_t to = SIZE_MAX)
+{
+    dsp::TempoTracker tr;
+    tr.prepare (kFs);
+    for (std::size_t off = from; off < std::min (to, x.size()); off += kBlock)
+        tr.process (x.data() + off, static_cast<int> (std::min<std::size_t> (kBlock, x.size() - off)));
+    return tr.isLocked() ? tr.getBpm() : 0.0;
 }
 
 /** Run the meter alone over a signal, grid starting at beat 0. */
@@ -67,12 +115,77 @@ RTX_TEST (phase_meter_gives_up_without_a_kick)
     RTX_CHECK (m.getState() == dsp::BeatPhaseMeter::State::failed);
 }
 
+RTX_TEST (tempo_tracker_ignores_steady_tones)
+{
+    RTX_CHECK (trackTempo (sine (440.0, kFs, static_cast<int> (15 * kFs), 0.3f)) == 0.0);
+}
+
+RTX_TEST (tempo_tracker_finds_common_dj_tempos)
+{
+    for (double bpm : { 98.0, 122.0, 126.0, 128.0, 132.5, 140.0, 174.0 })
+    {
+        const auto x = danceLoop ([bpm] (double) { return bpm; }, 14.0, 0.0);
+        const double found = trackTempo (x);
+        if (std::fabs (found - bpm) > 0.1)
+            std::printf ("    %.1f BPM -> found %.2f\n", bpm, found);
+        RTX_CHECK_NEAR (found, bpm, 0.1);
+    }
+}
+
+RTX_TEST (tempo_tracker_locks_within_ten_seconds)
+{
+    const auto x = danceLoop ([] (double) { return 126.0; }, 10.0, 0.0);
+    RTX_CHECK_NEAR (trackTempo (x), 126.0, 0.1);
+}
+
+RTX_TEST (tempo_tracker_follows_a_tempo_fader_move)
+{
+    // 126 BPM, then the DJ pushes the fader up to 129 BPM over 2 s (at 20-22 s).
+    auto bpmAt = [] (double t) { return t < 20.0 ? 126.0 : (t < 22.0 ? 126.0 + 1.5 * (t - 20.0) : 129.0); };
+    const auto x = danceLoop (bpmAt, 32.0, 0.0);
+    RTX_CHECK_NEAR (trackTempo (x, 0, static_cast<std::size_t> (19.0 * kFs)), 126.0, 0.1);
+    RTX_CHECK_NEAR (trackTempo (x), 129.0, 0.15); // 10 s after the move
+}
+
+RTX_TEST (tempo_tracker_stays_unlocked_on_noise)
+{
+    RTX_CHECK (trackTempo (noise (static_cast<int> (15 * kFs), 3u, 0.3f)) == 0.0);
+}
+
+RTX_TEST (engine_auto_bpm_follows_tempo_and_kick)
+{
+    // The clock starts at 120 BPM with its grid off the music; the track plays at 124 BPM
+    // with its kicks 0.3 beat after our grid. AUTO BPM must fix both by itself.
+    Engine e;
+    e.prepare (kFs, kBlock, 2);
+    e.setBpm (120.0);
+    e.setAutoTempo (true);
+
+    const auto x = danceLoop ([] (double) { return 124.0; }, 45.0, 0.3);
+    std::vector<float> l (kBlock), r (kBlock);
+    for (std::size_t off = 0; off + kBlock <= x.size(); off += kBlock)
+    {
+        std::copy (x.begin() + static_cast<long> (off), x.begin() + static_cast<long> (off + kBlock), l.begin());
+        r = l;
+        float* ch[] = { l.data(), r.data() };
+        e.process (ch, 2, kBlock);
+    }
+
+    RTX_CHECK (e.isTempoLocked());
+    RTX_CHECK_NEAR (e.getDisplayedBpm(), 124.0, 0.1);
+
+    // AUTO BPM keeps re-measuring the kick; once locked, the last correction it needed is tiny.
+    RTX_CHECK (e.getPhaseMeasureState() == Engine::PhaseMeasure::done);
+    RTX_CHECK (std::fabs (e.getMeasuredPhase()) < 0.03);
+}
+
 RTX_TEST (engine_auto_sync_lines_the_grid_up_with_the_kicks)
 {
     // Manual clock (no Link): kicks sit 0.25 beat after our grid. Measure, correct, measure again.
     Engine e;
     e.prepare (kFs, kBlock, 2);
     e.setBpm (120.0);
+    e.setAutoTempo (false);
 
     auto signal = kicks (0.25, 80);
     std::size_t pos = 0;

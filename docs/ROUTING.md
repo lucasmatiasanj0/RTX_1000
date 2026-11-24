@@ -47,10 +47,14 @@ Steps 1–3 can be done by script with Voicemeeter's remote DLL
    RTX-1000 (insert 7/8) and 3/4 untouched to the FLX4, whose Windows device has
    4 channels (master 1/2, headphones 3/4). So the cue is unprocessed, as the
    blueprint asks.
-6. **rekordbox: turn LINK on** (and BEAT SYNC on the playing deck). RTX-1000's
-   status line then reads "LINK: following … BPM" and every synced effect uses
-   rekordbox's exact tempo and beat. If X-Pad hits land early or late against
-   the music, adjust the ms box next to LINK.
+6. **Tempo: leave it to AUTO BPM** (the AUTO button next to the BPM, on by
+   default). RTX-1000 detects the tempo from the music and keeps its beat grid
+   on the kick, so rekordbox stays completely free: use its tempo faders as
+   usual. The status line reads "AUTO BPM: locked 128.00" after ~7–10 s of music.
+   *Optional, Link:* turning LINK on in both rekordbox (top bar + the deck's
+   LINK button) and RTX-1000 gives the exact tempo instantly, but rekordbox then
+   makes the linked deck follow the Link session tempo, which limits the tempo
+   fader. The ms box next to LINK and the SYNC button line the grid up in that mode.
 7. Play a track. RTX-1000's IN meter should move; FX ON / OFF should be audible
    in the FLX4's master. The status line shows driver, rate, buffer and the
    driver-reported round-trip latency.
