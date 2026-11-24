@@ -39,20 +39,33 @@ function Find-Flx4 ([string]$m) {
   return $found
 }
 
+# Voicemeeter's device list can lag a few seconds behind a change: retry before giving up.
+function Find-Flx4Patiently ([string]$m) {
+  for ($try = 0; $try -lt 10; ++$try) {
+    $d = Find-Flx4 $m
+    if ($d) { return $d }
+    Start-Sleep -Milliseconds 500; Wait-Settle
+  }
+  return $null
+}
+
+$flx4Connected = [bool](Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -match 'DDJ-FLX4' })
+if (-not $flx4Connected) { 'The DDJ-FLX4 is not connected (Windows does not see it): plug it in and run this again. Nothing changed.'; [void][VMO]::VBVMR_Logout(); return }
+
 $device = Find-Flx4 $Mode
 if (-not $device) {
   # A device Voicemeeter already holds in another mode isn't listed: release A1, look again.
   'releasing A1 to look for the FLX4 again...'
   [void][VMO]::VBVMR_SetParameterStringA('Bus[0].device.wdm', ''); [void][VMO]::VBVMR_SetParameterStringA('Bus[0].device.ks', '')
-  Wait-Settle; Start-Sleep -Seconds 1; Wait-Settle
-  $device = Find-Flx4 $Mode
+  Wait-Settle
+  $device = Find-Flx4Patiently $Mode
 }
 if (-not $device) {
   # Never leave the FLX4 without audio: fall back to the known-good WDM 128 setup.
   "no $Mode device for the FLX4 found - restoring WDM 128"
   $Mode = 'WDM'; $Buffer = 128
-  $device = Find-Flx4 'WDM'
-  if (-not $device) { 'FLX4 not found at all - is it connected?'; [void][VMO]::VBVMR_Logout(); return }
+  $device = Find-Flx4Patiently 'WDM'
+  if (-not $device) { 'FLX4 not listed by Voicemeeter - restart Voicemeeter and run this again'; [void][VMO]::VBVMR_Logout(); return }
 }
 
 $key = $Mode.ToLower()

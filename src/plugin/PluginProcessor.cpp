@@ -23,14 +23,13 @@ void storePeak (std::atomic<float>& target, float value)
 } // namespace
 
 RtxAudioProcessor::RtxAudioProcessor()
+    // Standalone: 4 channels = master L/R (effects) + headphone cue L/R (passed through
+    // untouched), so cue and master take exactly the same route and latency to the
+    // controller. One main bus, because the standalone wrapper disables any extra bus.
+    // Plug-in: plain stereo.
     : AudioProcessor (BusesProperties()
-                          .withInput ("Input", juce::AudioChannelSet::stereo(), true)
-                          .withOutput ("Output", juce::AudioChannelSet::stereo(), true)
-                          // Headphone cue: passed through untouched, so the cue and the master
-                          // take exactly the same route (same latency) to the controller.
-                          // On by default in the standalone app, optional in a plug-in host.
-                          .withInput ("Cue", juce::AudioChannelSet::stereo(), isStandalone())
-                          .withOutput ("Cue", juce::AudioChannelSet::stereo(), isStandalone())),
+                          .withInput ("Input", mainLayout(), true)
+                          .withOutput ("Output", mainLayout(), true)),
       state (*this, nullptr, "RTX1000", createLayout())
 {
     fxOnParam    = state.getRawParameterValue (ParamIDs::fxOn);
@@ -243,24 +242,24 @@ bool RtxAudioProcessor::isStandalone()
     return juce::PluginHostType::getPluginLoadedAs() == juce::AudioProcessor::wrapperType_Standalone;
 }
 
+juce::AudioChannelSet RtxAudioProcessor::mainLayout()
+{
+    return isStandalone() ? juce::AudioChannelSet::discreteChannels (4) : juce::AudioChannelSet::stereo();
+}
+
 bool RtxAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
+    // Mono, stereo, or 4 channels (master + cue); same layout in and out.
     const auto out = layouts.getMainOutputChannelSet();
-    const bool mainOk = (out == juce::AudioChannelSet::stereo() || out == juce::AudioChannelSet::mono())
-                     && layouts.getMainInputChannelSet() == out;
-
-    // Cue bus: off, or stereo in and out together.
-    const auto cueIn = layouts.inputBuses.size() > 1 ? layouts.inputBuses[1] : juce::AudioChannelSet::disabled();
-    const auto cueOut = layouts.outputBuses.size() > 1 ? layouts.outputBuses[1] : juce::AudioChannelSet::disabled();
-    const bool cueOk = cueIn == cueOut && (cueIn.isDisabled() || cueIn == juce::AudioChannelSet::stereo());
-
-    return mainOk && cueOk;
+    return (out == juce::AudioChannelSet::stereo() || out == juce::AudioChannelSet::mono()
+            || out == juce::AudioChannelSet::discreteChannels (4))
+        && layouts.getMainInputChannelSet() == out;
 }
 
 void RtxAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
-    // The engine (effects) only ever sees the main bus; the cue bus is never touched.
-    engine.prepare (sampleRate, samplesPerBlock, getMainBusNumOutputChannels());
+    // The engine (effects) only ever sees the master pair; cue channels are never touched.
+    engine.prepare (sampleRate, samplesPerBlock, std::min (getMainBusNumOutputChannels(), 2));
 
     // Apply current parameter values without ramps.
     lastBpmParam = -1.0f;
@@ -281,10 +280,10 @@ void RtxAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     juce::ScopedNoDenormals noDenormals;
     const auto start = juce::Time::getHighResolutionTicks();
 
-    // Channels 0..mainCh-1 are the master (processed); any channels after that are the
-    // cue bus, which is left exactly as it arrived: in-place processing makes the
-    // output bit-identical to the input, with the same (zero) added latency.
-    const int mainCh = std::min (getMainBusNumInputChannels(), getMainBusNumOutputChannels());
+    // Channels 0-1 are the master (processed); channels 2-3 (standalone) are the headphone
+    // cue, left exactly as they arrived: in-place processing makes them bit-identical to
+    // the input, with the same (zero) added latency as the master.
+    const int mainCh = std::min ({ getMainBusNumInputChannels(), getMainBusNumOutputChannels(), 2 });
     const int numSamples = buffer.getNumSamples();
 
     for (int ch = getTotalNumInputChannels(); ch < getTotalNumOutputChannels(); ++ch)

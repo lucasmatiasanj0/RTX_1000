@@ -115,6 +115,7 @@ public:
 
 private:
     static bool isStandalone();
+    static juce::AudioChannelSet mainLayout();
     void timerCallback() override;
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 

@@ -646,8 +646,8 @@ juce::String RtxAudioProcessorEditor::describeLatency() const
             const double ms = sr > 0.0 ? (in + out) * 1000.0 / sr : 0.0;
 
             // Cue routed through us too = headphones and speakers take the same path (in sync).
-            const auto* cueBus = processor.getBus (false, 1);
-            const bool cueInSync = cueBus != nullptr && cueBus->isEnabled()
+            const bool cueInSync = processor.getMainBusNumOutputChannels() >= 4
+                                && device->getActiveInputChannels().countNumberOfSetBits() >= 4
                                 && device->getActiveOutputChannels().countNumberOfSetBits() >= 4;
 
             return device->getTypeName() + " | " + juce::String (sr / 1000.0, 1) + " kHz | buffer "
@@ -793,10 +793,10 @@ void RtxAudioProcessorEditor::resized()
     { return bounds.getProportion (juce::Rectangle<float> (x, y, w, h)); };
 
     // Header controls
-    linkButton.setBounds (prop (0.155f, 0.025f, 0.05f, 0.065f));
-    linkOffsetSlider.setBounds (prop (0.208f, 0.025f, 0.088f, 0.065f));
-    autoSyncButton.setBounds (prop (0.299f, 0.025f, 0.047f, 0.065f));
-    linkOffsetSlider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, juce::roundToInt (60 * scale), juce::roundToInt (24 * scale));
+    linkButton.setBounds (prop (0.155f, 0.025f, 0.048f, 0.065f));
+    linkOffsetSlider.setBounds (prop (0.205f, 0.025f, 0.082f, 0.065f));
+    autoSyncButton.setBounds (prop (0.29f, 0.025f, 0.057f, 0.065f));
+    linkOffsetSlider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, juce::roundToInt (56 * scale), juce::roundToInt (24 * scale));
     fxOnButton.setBounds (prop (0.35f, 0.025f, 0.08f, 0.065f));
     limiterButton.setBounds (prop (0.44f, 0.025f, 0.08f, 0.065f));
     bpmLabel.setBounds (prop (0.53f, 0.025f, 0.05f, 0.065f));
