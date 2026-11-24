@@ -1,0 +1,19 @@
+flowchart LR
+    RB["rekordbox<br/>(audio device:<br/>Voicemeeter Virtual ASIO)"]
+    subgraph VM ["Voicemeeter Banana"]
+        VAIO["Voicemeeter Input strip<br/>ch 1/2 master<br/>ch 3/4 headphone cue"]
+        INS["Patch Insert<br/>channels 7-10"]
+        A1["Hardware out A1"]
+    end
+    subgraph RTX ["RTX-1000.exe (ASIO: Voicemeeter Insert Virtual ASIO)"]
+        FX["ch 1/2: effects chain"]
+        CUE["ch 3/4: cue passed through<br/>untouched"]
+    end
+    FLX["DDJ-FLX4<br/>(Windows USB audio, 4 ch)<br/>master out + headphones"]
+
+    RB --> VAIO --> INS
+    INS -- "7/8" --> FX
+    INS -- "9/10" --> CUE
+    FX --> A1
+    CUE --> A1
+    A1 --> FLX

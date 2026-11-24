@@ -1,0 +1,28 @@
+sequenceDiagram
+    participant H as ASIO driver
+    participant P as RtxAudioProcessor
+    participant L as LinkSync
+    participant E as Engine
+    participant S as Sections
+
+    H->>P: processBlock(4 channels)
+    P->>P: input peak (master only)
+    P->>E: forward parameters (atomics)
+    alt Link on and a peer connected
+        P->>L: capture(sample time, offset)
+        L-->>P: tempo, beat
+        P->>E: syncClock(tempo, beat)
+    end
+    P->>E: process(channels 1-2 only)
+    E->>E: taps, nudges, phase-measure requests
+    E->>E: tempo tracker + kick phase on dry input
+    alt fully bypassed
+        E-->>P: untouched (bit-identical)
+    else
+        E->>E: copy dry
+        E->>S: Isolate → Scene → X-Pad → Release
+        E->>E: wet/dry mix, limiter, bypass cross-fade
+    end
+    E-->>P: done (clock advanced)
+    P->>P: output peak, CPU load
+    Note over P: channels 3-4 (headphone cue) never touched

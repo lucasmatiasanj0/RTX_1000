@@ -1,0 +1,10 @@
+flowchart TB
+    LINKQ{"Link on and<br/>a peer connected?"}
+    AUTOQ{"AUTO BPM on?"}
+    LINKQ -- yes --> LINKD["Ableton Link:<br/>session tempo + beat<br/>(+ sync offset in ms)"]
+    LINKQ -- no --> AUTOQ
+    AUTOQ -- yes --> AUTOD["AUTO BPM:<br/>TempoTracker sets the tempo,<br/>BeatPhaseMeter keeps the grid on the kick"]
+    AUTOQ -- no --> MAN["Manual BPM / TAP<br/>(SYNC button aligns the phase once)"]
+    LINKD --> CLK[("Clock")]
+    AUTOD --> CLK
+    MAN --> CLK

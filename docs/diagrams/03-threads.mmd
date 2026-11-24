@@ -1,0 +1,18 @@
+flowchart LR
+    subgraph MSG ["Message thread (UI)"]
+        UI["Editor<br/>30 Hz timer: meters,<br/>status, BPM mirror"]
+        TMR["Processor timer 5 Hz:<br/>Link on/off"]
+    end
+    subgraph AUD ["Audio thread (ASIO callback)"]
+        PB["processBlock"]
+    end
+    PARAMS[("Parameters<br/>atomic floats")]
+    REQ[("Requests<br/>atomic flags/counters:<br/>tap, auto ramp, X-Pad touch,<br/>release, phase measure, nudge")]
+    DISP[("Display values<br/>atomics: BPM, beat, depth,<br/>peaks, CPU, lock state")]
+
+    UI -- "knob/button" --> PARAMS
+    UI -- "momentary actions" --> REQ
+    PARAMS -- "read each block" --> PB
+    REQ -- "exchange each block" --> PB
+    PB -- "store each block" --> DISP
+    DISP --> UI

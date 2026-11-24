@@ -1,0 +1,33 @@
+flowchart TB
+    subgraph APP ["App layer (JUCE)  src/plugin/"]
+        PROC["RtxAudioProcessor<br/>parameters, block entry, Link"]
+        ED["RtxAudioProcessorEditor<br/>UI, shortcuts, status line"]
+        LINK["LinkSync<br/>(Ableton Link, pimpl)"]
+    end
+    subgraph ENG ["Engine  src/engine/  (no JUCE)"]
+        E["Engine<br/>chain, true bypass, wet/dry,<br/>limiter, clock, AUTO BPM"]
+        S["FxSection interface"]
+    end
+    subgraph FX ["Effect sections  src/fx/  (no JUCE)"]
+        ISO["IsolateFx"]
+        SCN["SceneFx + StereoEcho"]
+        XP["XPadFx"]
+        REL["ReleaseFx"]
+    end
+    subgraph DSP ["DSP library  src/dsp/  (header-only, no JUCE)"]
+        D1["Biquad, LinkwitzRiley, DelayLine,<br/>SmoothedValue, SoftLimiter, Clock"]
+        D2["PitchShifter, Reverb, BitCrusher,<br/>Noise, Dynamics"]
+        D3["TempoTracker, BeatPhaseMeter"]
+    end
+    T["tests/  (85 tests, no JUCE)"]
+
+    ED --> PROC
+    PROC --> E
+    PROC --> LINK
+    E --> S
+    S -. "implemented by" .-> ISO & SCN & XP & REL
+    ISO & SCN & XP & REL --> DSP
+    E --> DSP
+    T --> E
+    T --> FX
+    T --> DSP

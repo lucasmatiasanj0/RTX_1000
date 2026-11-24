@@ -1,0 +1,10 @@
+flowchart LR
+    IN(["Input<br/>master L/R"]) --> DRY["copy dry"]
+    DRY --> ISO["Isolate FX"] --> SCN["Scene FX"] --> XP["X-Pad FX"] --> REL["Release FX"]
+    REL --> MIX["master wet/dry<br/>(smoothed)"]
+    DRY -. dry .-> MIX
+    MIX --> LIM["soft limiter<br/>(switchable)"]
+    LIM --> BYP["bypass cross-fade<br/>10 ms"]
+    DRY -. dry .-> BYP
+    BYP --> OUT(["Output"])
+    IN -. "FX OFF: true bypass,<br/>nothing touched" .-> OUT

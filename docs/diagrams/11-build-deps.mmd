@@ -1,0 +1,9 @@
+flowchart LR
+    CM["CMakeLists.txt"] --> ENGL["rtx_engine<br/>(static lib, C++20, PIC)"]
+    CM --> TST["rtx_tests<br/>(no JUCE)"]
+    CM --> PLG["RTX1000<br/>Standalone .exe + VST3"]
+    JUCE["JUCE 8.0.9<br/>(FetchContent)"] --> PLG
+    LINKL["Ableton Link 3.1.5<br/>+ asio-standalone<br/>(FetchContent)"] --> PLG
+    ASIO["Steinberg ASIO SDK 2.3.4<br/>third_party/asiosdk<br/>(git-ignored)"] -. "-DRTX_ASIO_SDK_DIR" .-> PLG
+    ENGL --> TST
+    ENGL --> PLG
