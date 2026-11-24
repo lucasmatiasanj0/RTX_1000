@@ -36,8 +36,8 @@ Steps 1–3 can be done by script with Voicemeeter's remote DLL
    Voicemeeter Input (VAIO) strip's left/right (also `setup-routing.ps1 -Apply`).
    That strip already routes to A1 by default (`check-strip.ps1`).
 3. **Voicemeeter buffering:** WDM buffer **128** (`set-buffer.ps1 -Buffer 128`).
-   The Insert ASIO driver then runs at 256 samples. The default (512) gave
-   1024-ish behaviour and 32 ms.
+   The Insert ASIO driver then runs at 256 samples. At the default (512) it ran
+   at 512 samples and reported 32 ms.
 4. **RTX-1000 → Options → Audio/MIDI Settings:** type **ASIO**, device
    **Voicemeeter Insert Virtual ASIO**, input and output channels **7 + 8**.
 5. **rekordbox → Preferences → Audio:** output to **Voicemeeter Input (VAIO)**.
