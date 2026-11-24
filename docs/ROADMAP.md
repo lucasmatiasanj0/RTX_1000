@@ -11,9 +11,9 @@ Follows section 12 of the blueprint ("Virtual RMX-1000 – Blueprint & Action Pl
 | 5 | **Clock:** tap tempo, manual BPM, auto BPM detection, beat phase | 🟡 manual + tap done; auto detection and phase still to do |
 | 6 | **Scene FX:** 5 Build Up + 5 Break Down effects, bipolar knob, auto-length | ✅ all 10 effects, bipolar knob, LENGTH auto ramp + hold, click-free effect switching; < 1 % CPU each. Needs listening tests against the original |
 | 7 | **Isolate FX:** crossover, band knobs, band-select effects | ✅ LR4 3-band split (flat sum), kill…+6 dB per band, band select, Cut/Add, Trans (synced), Gate, Drive; bit-identical when neutral; ≤ 1.2 % CPU. Effect list still to verify against the manual |
-| 8 | **X-Pad FX:** sample playback, quantized rolls, beat-repeat | ⬜ |
+| 8 | **X-Pad FX:** sample playback, quantized rolls, beat-repeat | ✅ Kick / Snare / Clap / Hi-Hat synthesised in code (original), per-sound level, pitch ±12 st, decay, filter; 5-zone strip 1/1…1/16 with beat-locked rolls; quantize on/off; Beat Repeat of the music with seamless loop wraps; bit-identical when idle. Loading your own samples comes with step 11 |
 | 9 | **Release FX:** Vinyl Brake, Echo, Back Spin, reset-all | ⬜ |
-| 10 | **UI:** full layout, meters, shortcuts | 🟡 header, Isolate and Scene FX panels, meters, shortcuts; X-Pad and Release panels pending |
+| 10 | **UI:** full layout, meters, shortcuts | 🟡 header, Isolate, Scene and X-Pad panels, meters, tooltips, shortcuts; Release panel pending |
 | 11 | **MIDI learn** and presets | ⬜ |
 | 12 | **Quality pass:** listening tests, CPU < 15 % of one core, no dropouts at 64 samples, 4-hour run | ⬜ |
 | 13 | **Packaging:** installer, code signing, user guide | ⬜ |
@@ -21,8 +21,8 @@ Follows section 12 of the blueprint ("Virtual RMX-1000 – Blueprint & Action Pl
 ## Acceptance checklist
 
 - [x] Bypass null test passes (difference exactly zero) — `engine_bypass_is_bit_identical`
-- [ ] Round-trip latency measured and shown; under 10 ms on a good ASIO setup (shown: yes; measured: not yet)
-- [ ] No clicks when switching or turning any effect (covered so far: bypass toggle, Scene FX engage and effect switching, Isolate kill and effect switching)
+- [ ] Round-trip latency measured and shown; under 10 ms on a good ASIO setup (shown: yes; first reading on the dev laptop: 20 ms with Windows Audio/WASAPI at a 480-sample buffer, before ASIO)
+- [ ] No clicks when switching or turning any effect (covered so far: bypass toggle, Scene FX engage and effect switching, Isolate kill and effect switching, X-Pad Beat Repeat)
 - [ ] All Scene, Isolate, X-Pad and Release effects present and tempo-synced
 - [ ] Runs 4 hours with no dropouts
 

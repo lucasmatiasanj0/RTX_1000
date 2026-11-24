@@ -3,6 +3,7 @@
 #include "engine/Engine.h"
 #include "fx/IsolateFx.h"
 #include "fx/SceneFx.h"
+#include "fx/XPadFx.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -28,6 +29,15 @@ namespace ParamIDs
     inline constexpr const char* isoFx       = "isoFx";
     inline constexpr const char* isoAmount   = "isoAmount";
     inline constexpr const char* isoTransDiv = "isoTransDiv";
+
+    inline constexpr const char* xpadOn       = "xpadOn";
+    inline constexpr const char* xpadSource   = "xpadSource";
+    inline constexpr const char* xpadQuantize = "xpadQuantize";
+    // Per sound, indexed Kick, Snare, Clap, Hi-Hat
+    inline constexpr const char* xpadLevel[]  = { "xpadKickLevel", "xpadSnareLevel", "xpadClapLevel", "xpadHatLevel" };
+    inline constexpr const char* xpadPitch[]  = { "xpadKickPitch", "xpadSnarePitch", "xpadClapPitch", "xpadHatPitch" };
+    inline constexpr const char* xpadDecay[]  = { "xpadKickDecay", "xpadSnareDecay", "xpadClapDecay", "xpadHatDecay" };
+    inline constexpr const char* xpadFilter[] = { "xpadKickFilter", "xpadSnareFilter", "xpadClapFilter", "xpadHatFilter" };
 }
 
 /**
@@ -70,6 +80,7 @@ public:
     Engine& getEngine() noexcept { return engine; }
     fx::SceneFx& getSceneFx() noexcept { return *scene; }
     fx::IsolateFx& getIsolateFx() noexcept { return *isolate; }
+    fx::XPadFx& getXPadFx() noexcept { return *xpad; }
 
     /** Audio-thread load as a fraction of the available block time (0..1+). */
     float getCpuLoad() const noexcept { return cpuLoad.load (std::memory_order_relaxed); }
@@ -102,6 +113,13 @@ private:
     std::atomic<float>* sceneBuildParam = nullptr;
     std::atomic<float>* sceneBreakParam = nullptr;
     std::atomic<float>* sceneLengthParam = nullptr;
+
+    fx::XPadFx* xpad = nullptr; // owned by engine
+    std::atomic<float>* xpadOnParam = nullptr;
+    std::atomic<float>* xpadSourceParam = nullptr;
+    std::atomic<float>* xpadQuantizeParam = nullptr;
+    std::array<std::atomic<float>*, fx::XPadFx::kNumSounds> xpadLevelParams {}, xpadPitchParams {},
+                                                            xpadDecayParams {}, xpadFilterParams {};
 
     void forwardParameters() noexcept;
 

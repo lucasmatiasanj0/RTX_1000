@@ -101,6 +101,58 @@ void PeakMeter::paint (juce::Graphics& g)
     g.fillRoundedRectangle (fill, 2.0f);
 }
 
+// ------------------------------------------------------------------ X-Pad strip
+
+void XPadStrip::setRolling (int zone)
+{
+    if (zone != rolling)
+    {
+        rolling = zone;
+        repaint();
+    }
+}
+
+void XPadStrip::touchAt (int x)
+{
+    const int zone = juce::jlimit (0, fx::XPadFx::kNumDivisions - 1, x * fx::XPadFx::kNumDivisions / std::max (1, getWidth()));
+    if (zone != held)
+    {
+        held = zone;
+        if (onTouch) onTouch (held);
+        repaint();
+    }
+}
+
+void XPadStrip::mouseUp (const juce::MouseEvent&)
+{
+    held = -1;
+    if (onTouch) onTouch (-1);
+    repaint();
+}
+
+void XPadStrip::paint (juce::Graphics& g)
+{
+    const auto bounds = getLocalBounds().toFloat();
+    g.setColour (Colours::background);
+    g.fillRoundedRectangle (bounds, 5.0f);
+
+    const float zoneW = bounds.getWidth() / static_cast<float> (fx::XPadFx::kNumDivisions);
+    g.setFont (juce::FontOptions (std::max (11.0f, bounds.getHeight() * 0.28f), juce::Font::bold));
+
+    for (int z = 0; z < fx::XPadFx::kNumDivisions; ++z)
+    {
+        const auto zone = juce::Rectangle<float> (bounds.getX() + zoneW * static_cast<float> (z), bounds.getY(), zoneW, bounds.getHeight()).reduced (2.0f);
+        const bool active = z == rolling || z == held;
+        g.setColour (active ? Colours::accent : Colours::panel.brighter (0.05f));
+        g.fillRoundedRectangle (zone, 4.0f);
+        g.setColour (active ? Colours::background : Colours::dim);
+        g.drawText (fx::XPadFx::rollNames[static_cast<std::size_t> (z)], zone, juce::Justification::centred);
+    }
+
+    g.setColour (Colours::outline);
+    g.drawRoundedRectangle (bounds.reduced (0.5f), 5.0f, 1.0f);
+}
+
 // ------------------------------------------------------------------ Editor
 
 RtxAudioProcessorEditor::RtxAudioProcessorEditor (RtxAudioProcessor& p)
@@ -212,6 +264,37 @@ RtxAudioProcessorEditor::RtxAudioProcessorEditor (RtxAudioProcessor& p)
         addAndMakeVisible (l);
     }
 
+    // X-Pad FX
+    xpadOnButton.setClickingTogglesState (true);
+    xpadOnButton.setTooltip ("X-Pad FX on/off (X)");
+    xpadQuantizeButton.setClickingTogglesState (true);
+    xpadQuantizeButton.setTooltip ("On: rolls start on the next beat-grid line. Off: they start at the touch.");
+    addAndMakeVisible (xpadOnButton);
+    addAndMakeVisible (xpadQuantizeButton);
+    addAndMakeVisible (xpadSourceBox);
+
+    xpadStrip.setTooltip ("Hold to roll, locked to the beat. Left = 1/1, right = 1/16. Keys 6 7 8 9 0 hold the same zones.");
+    xpadStrip.onTouch = [this] (int zone) { stripHeld = zone; updateXPadTouch(); };
+    addAndMakeVisible (xpadStrip);
+
+    const char* knobNames[] = { "LEVEL", "PITCH", "DECAY", "FILTER" };
+    for (std::size_t k = 0; k < 4; ++k)
+    {
+        auto& knob = xpadKnobs[k];
+        knob.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        knob.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        knob.setPopupDisplayEnabled (true, true, this);
+        addAndMakeVisible (knob);
+
+        auto& lab = xpadKnobLabels[k];
+        lab.setText (knobNames[k], juce::dontSendNotification);
+        lab.setJustificationType (juce::Justification::centred);
+        lab.setBorderSize ({});
+        addAndMakeVisible (lab);
+    }
+    xpadKnobs[1].getProperties().set ("bipolar", true);
+    xpadKnobs[1].setDoubleClickReturnValue (true, 0.0);
+
     auto& s = processor.getState();
 
     // ComboBox items must exist before the attachments connect.
@@ -225,6 +308,14 @@ RtxAudioProcessorEditor::RtxAudioProcessorEditor (RtxAudioProcessor& p)
     fill (lengthBox, ParamIDs::sceneLength);
     fill (isoFxBox, ParamIDs::isoFx);
     fill (isoDivBox, ParamIDs::isoTransDiv);
+    fill (xpadSourceBox, ParamIDs::xpadSource);
+
+    xpadOnAttachment       = std::make_unique<ButtonAttachment> (s, ParamIDs::xpadOn, xpadOnButton);
+    xpadQuantizeAttachment = std::make_unique<ButtonAttachment> (s, ParamIDs::xpadQuantize, xpadQuantizeButton);
+    xpadSourceAttachment   = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (s, ParamIDs::xpadSource, xpadSourceBox);
+    // The four knobs follow the selected sound.
+    xpadSourceBox.onChange = [this] { attachSoundKnobs (xpadSourceBox.getSelectedItemIndex()); };
+    attachSoundKnobs (xpadSourceBox.getSelectedItemIndex());
 
     isoOnAttachment     = std::make_unique<ButtonAttachment> (s, ParamIDs::isoOn, isoOnButton);
     isoAmountAttachment = std::make_unique<SliderAttachment> (s, ParamIDs::isoAmount, isoAmountKnob);
@@ -306,6 +397,48 @@ void RtxAudioProcessorEditor::toggleKill (int band)
     }
 }
 
+void RtxAudioProcessorEditor::attachSoundKnobs (int source)
+{
+    for (auto& a : xpadKnobAttachments)
+        a.reset();
+
+    const bool isSound = source >= 0 && source < fx::XPadFx::kNumSounds;
+    for (auto& k : xpadKnobs)
+        k.setEnabled (isSound);
+    if (! isSound)
+        return; // Beat Repeat has no per-sound settings
+
+    auto& s = processor.getState();
+    const auto i = static_cast<std::size_t> (source);
+    xpadKnobAttachments[0] = std::make_unique<SliderAttachment> (s, ParamIDs::xpadLevel[i], xpadKnobs[0]);
+    xpadKnobAttachments[1] = std::make_unique<SliderAttachment> (s, ParamIDs::xpadPitch[i], xpadKnobs[1]);
+    xpadKnobAttachments[2] = std::make_unique<SliderAttachment> (s, ParamIDs::xpadDecay[i], xpadKnobs[2]);
+    xpadKnobAttachments[3] = std::make_unique<SliderAttachment> (s, ParamIDs::xpadFilter[i], xpadKnobs[3]);
+}
+
+void RtxAudioProcessorEditor::updateXPadTouch()
+{
+    // The mouse on the strip wins over the keyboard.
+    processor.getXPadFx().touch (stripHeld >= 0 ? stripHeld : keyHeld);
+}
+
+bool RtxAudioProcessorEditor::keyStateChanged (bool)
+{
+    // Keys 6 7 8 9 0 hold strip zones 1/1 .. 1/16 (the rightmost held key wins).
+    constexpr int keys[] = { '6', '7', '8', '9', '0' };
+    int zone = -1;
+    for (int z = 0; z < 5; ++z)
+        if (juce::KeyPress::isKeyCurrentlyDown (keys[z]))
+            zone = z;
+
+    if (zone == keyHeld)
+        return false;
+
+    keyHeld = zone;
+    updateXPadTouch();
+    return true;
+}
+
 void RtxAudioProcessorEditor::nudgeScene (float delta)
 {
     sceneKnob.setValue (juce::jlimit (-1.0, 1.0, sceneKnob.getValue() + delta), juce::sendNotificationSync);
@@ -320,6 +453,8 @@ bool RtxAudioProcessorEditor::keyPressed (const juce::KeyPress& key)
     if (c == 's') { sceneOnButton.triggerClick(); return true; }
     if (c == 'i') { isoOnButton.triggerClick(); return true; }
     if (c >= '1' && c <= '3') { toggleKill (static_cast<int> (c - '1')); return true; }
+    if (c == 'x') { xpadOnButton.triggerClick(); return true; }
+    if ((c >= '6' && c <= '9') || c == '0') return true; // X-Pad hold keys, handled in keyStateChanged
     if (key == juce::KeyPress::rightKey) { nudgeScene (0.05f); return true; }
     if (key == juce::KeyPress::leftKey)  { nudgeScene (-0.05f); return true; }
     if (key == juce::KeyPress::escapeKey)
@@ -400,6 +535,8 @@ void RtxAudioProcessorEditor::timerCallback()
     autoBuildButton.setToggleState (autoDir > 0, juce::dontSendNotification);
     autoBreakButton.setToggleState (autoDir < 0, juce::dontSendNotification);
 
+    xpadStrip.setRolling (processor.getXPadFx().getDisplayedDivision());
+
     repaint (tapButton.getBounds().expanded (juce::roundToInt (32.0f * getHeight() / 540.0f)));
     repaint (sceneKnob.getBounds().expanded (8));
 }
@@ -437,12 +574,11 @@ void RtxAudioProcessorEditor::paint (juce::Graphics& g)
     g.setFont (juce::FontOptions (22.0f * scale, juce::Font::bold));
     g.drawText ("RTX-1000", header.reduced (juce::roundToInt (16 * scale), 0), juce::Justification::centredLeft);
 
-    // Placeholder panels for the sections still to build, so the layout is visible early.
     const struct { juce::Rectangle<int> area; const char* name; } panels[] = {
-        { getLocalBounds().getProportion (juce::Rectangle<float> (0.02f, 0.12f, 0.26f, 0.60f)), "ISOLATE FX" },
-        { getLocalBounds().getProportion (juce::Rectangle<float> (0.30f, 0.12f, 0.40f, 0.60f)), "SCENE FX" },
-        { getLocalBounds().getProportion (juce::Rectangle<float> (0.72f, 0.12f, 0.18f, 0.60f)), "RELEASE FX" },
-        { getLocalBounds().getProportion (juce::Rectangle<float> (0.02f, 0.75f, 0.88f, 0.14f)), "X-PAD FX" },
+        { getLocalBounds().getProportion (juce::Rectangle<float> (0.02f, 0.12f, 0.26f, 0.56f)), "ISOLATE FX" },
+        { getLocalBounds().getProportion (juce::Rectangle<float> (0.30f, 0.12f, 0.40f, 0.56f)), "SCENE FX" },
+        { getLocalBounds().getProportion (juce::Rectangle<float> (0.72f, 0.12f, 0.18f, 0.56f)), "RELEASE FX" },
+        { getLocalBounds().getProportion (juce::Rectangle<float> (0.02f, 0.70f, 0.88f, 0.19f)), "X-PAD FX" },
     };
 
     for (const auto& p : panels)
@@ -479,7 +615,7 @@ void RtxAudioProcessorEditor::resized()
 
     // Isolate FX panel
     {
-        auto iso = prop (0.02f, 0.12f, 0.26f, 0.60f).reduced (juce::roundToInt (12 * scale));
+        auto iso = prop (0.02f, 0.12f, 0.26f, 0.56f).reduced (juce::roundToInt (12 * scale));
         iso.removeFromTop (juce::roundToInt (16 * scale)); // panel title
 
         const int rowH = juce::roundToInt (26 * scale);
@@ -519,7 +655,7 @@ void RtxAudioProcessorEditor::resized()
 
     // Scene FX panel
     {
-        auto scene = prop (0.30f, 0.12f, 0.40f, 0.60f).reduced (juce::roundToInt (12 * scale));
+        auto scene = prop (0.30f, 0.12f, 0.40f, 0.56f).reduced (juce::roundToInt (12 * scale));
         scene.removeFromTop (juce::roundToInt (16 * scale)); // panel title
 
         const int rowH = juce::roundToInt (26 * scale);
@@ -550,12 +686,42 @@ void RtxAudioProcessorEditor::resized()
 
     // Master wet/dry lives in the Release panel until Release FX arrives.
     {
-        auto release = prop (0.72f, 0.12f, 0.18f, 0.60f).reduced (juce::roundToInt (12 * scale));
+        auto release = prop (0.72f, 0.12f, 0.18f, 0.56f).reduced (juce::roundToInt (12 * scale));
         auto knob = release.removeFromBottom (juce::roundToInt (release.getHeight() * 0.55f));
         mixLabel.setBounds (knob.removeFromBottom (juce::roundToInt (16 * scale)));
         const int side = std::min (knob.getWidth(), knob.getHeight());
         mixKnob.setBounds (knob.withSizeKeepingCentre (side, side));
         mixKnob.setTextBoxStyle (juce::Slider::TextBoxBelow, false, juce::roundToInt (60 * scale), juce::roundToInt (18 * scale));
+    }
+
+    // X-Pad FX panel: [title / ON QUANTIZE / sound] [strip] [level pitch decay filter]
+    {
+        auto xp = prop (0.02f, 0.70f, 0.88f, 0.19f).reduced (juce::roundToInt (10 * scale));
+        const int gap = juce::roundToInt (10 * scale);
+        const int rowH = juce::roundToInt (24 * scale);
+
+        auto left = xp.removeFromLeft (juce::roundToInt (xp.getWidth() * 0.20f));
+        left.removeFromTop (juce::roundToInt (18 * scale)); // panel title
+        auto buttons = left.removeFromTop (rowH);
+        xpadOnButton.setBounds (buttons.removeFromLeft (buttons.getWidth() / 3).reduced (2, 0));
+        xpadQuantizeButton.setBounds (buttons.reduced (2, 0));
+        left.removeFromTop (juce::roundToInt (6 * scale));
+        xpadSourceBox.setBounds (left.removeFromTop (rowH).reduced (2, 0));
+
+        xp.removeFromLeft (gap);
+        auto knobs = xp.removeFromRight (juce::roundToInt (xp.getWidth() * 0.36f));
+        xp.removeFromRight (gap);
+        xpadStrip.setBounds (xp);
+
+        const int col = knobs.getWidth() / 4;
+        const int labelH = juce::roundToInt (14 * scale);
+        for (std::size_t k = 0; k < 4; ++k)
+        {
+            auto c = knobs.removeFromLeft (col);
+            xpadKnobLabels[k].setBounds (c.removeFromBottom (labelH));
+            const int side = std::min (c.getWidth(), c.getHeight());
+            xpadKnobs[k].setBounds (c.withSizeKeepingCentre (side, side));
+        }
     }
 
     // Meters on the right edge

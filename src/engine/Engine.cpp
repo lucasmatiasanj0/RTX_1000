@@ -106,13 +106,22 @@ void Engine::processChunk (float* const* channels, int numCh, int numSamples) no
         s->process (channels, numCh, numSamples, clock);
 
     // Master wet/dry. When wet == dry this is exactly dry (difference is zero).
-    for (int i = 0; i < numSamples; ++i)
+    // At 100 % wet the effects' output passes through exactly (dry + 1 * (wet - dry)
+    // is not always bit-equal to wet in floating point).
+    if (mix.getTarget() >= 1.0f && ! mix.isSmoothing())
     {
-        const float m = mix.getNext();
-        for (int ch = 0; ch < numCh; ++ch)
+        mix.skip (numSamples);
+    }
+    else
+    {
+        for (int i = 0; i < numSamples; ++i)
         {
-            const float dry = dryBuffers[static_cast<std::size_t> (ch)][static_cast<std::size_t> (i)];
-            channels[ch][i] = dry + m * (channels[ch][i] - dry);
+            const float m = mix.getNext();
+            for (int ch = 0; ch < numCh; ++ch)
+            {
+                const float dry = dryBuffers[static_cast<std::size_t> (ch)][static_cast<std::size_t> (i)];
+                channels[ch][i] = dry + m * (channels[ch][i] - dry);
+            }
         }
     }
 

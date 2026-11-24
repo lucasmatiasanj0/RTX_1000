@@ -49,8 +49,19 @@ RtxAudioProcessor::RtxAudioProcessor()
     isoAmountParam   = state.getRawParameterValue (ParamIDs::isoAmount);
     isoTransDivParam = state.getRawParameterValue (ParamIDs::isoTransDiv);
 
+    xpadOnParam       = state.getRawParameterValue (ParamIDs::xpadOn);
+    xpadSourceParam   = state.getRawParameterValue (ParamIDs::xpadSource);
+    xpadQuantizeParam = state.getRawParameterValue (ParamIDs::xpadQuantize);
+    for (std::size_t s = 0; s < fx::XPadFx::kNumSounds; ++s)
+    {
+        xpadLevelParams[s]  = state.getRawParameterValue (ParamIDs::xpadLevel[s]);
+        xpadPitchParams[s]  = state.getRawParameterValue (ParamIDs::xpadPitch[s]);
+        xpadDecayParams[s]  = state.getRawParameterValue (ParamIDs::xpadDecay[s]);
+        xpadFilterParams[s] = state.getRawParameterValue (ParamIDs::xpadFilter[s]);
+    }
+
     // Chain order (blueprint section 4): Isolate → Scene → X-Pad → Release.
-    // X-Pad and Release are added here as they are implemented.
+    // Release is added here when it is implemented.
     auto isolateFx = std::make_unique<fx::IsolateFx>();
     isolate = isolateFx.get();
     engine.addSection (std::move (isolateFx));
@@ -58,6 +69,10 @@ RtxAudioProcessor::RtxAudioProcessor()
     auto sceneFx = std::make_unique<fx::SceneFx>();
     scene = sceneFx.get();
     engine.addSection (std::move (sceneFx));
+
+    auto xpadFx = std::make_unique<fx::XPadFx>();
+    xpad = xpadFx.get();
+    engine.addSection (std::move (xpadFx));
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout RtxAudioProcessor::createLayout()
@@ -125,6 +140,33 @@ juce::AudioProcessorValueTreeState::ParameterLayout RtxAudioProcessor::createLay
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::sceneBuild, 1 }, "Build Up FX", buildNames, 0));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::sceneBreak, 1 }, "Break Down FX", breakNames, 0));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::sceneLength, 1 }, "Scene Length", lengthNames, 3));
+
+    // X-Pad FX
+    StringArray sourceNames;
+    for (auto* n : fx::XPadFx::sourceNames) sourceNames.add (n);
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::xpadOn, 1 }, "X-Pad On", true));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::xpadSource, 1 }, "X-Pad Sound", sourceNames, 0));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::xpadQuantize, 1 }, "X-Pad Quantize", true));
+
+    auto percent = AudioParameterFloatAttributes().withStringFromValueFunction (
+        [] (float v, int) { return String (roundToInt (v * 100.0f)) + " %"; });
+
+    for (std::size_t s = 0; s < fx::XPadFx::kNumSounds; ++s)
+    {
+        const String name = String (fx::XPadFx::sourceNames[s]) + " ";
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::xpadLevel[s], 1 }, name + "Level",
+                                                           NormalisableRange<float> (0.0f, 1.0f), 0.8f, percent));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::xpadPitch[s], 1 }, name + "Pitch",
+                                                           NormalisableRange<float> (-12.0f, 12.0f, 0.1f), 0.0f,
+                                                           AudioParameterFloatAttributes().withLabel ("st").withStringFromValueFunction (
+                                                               [] (float v, int) { return (v > 0.05f ? "+" : "") + String (v, 1) + " st"; })));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::xpadDecay[s], 1 }, name + "Decay",
+                                                           NormalisableRange<float> (0.0f, 1.0f), 1.0f, percent));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { ParamIDs::xpadFilter[s], 1 }, name + "Filter",
+                                                           NormalisableRange<float> (0.0f, 1.0f), 1.0f,
+                                                           AudioParameterFloatAttributes().withStringFromValueFunction (
+                                                               [] (float v, int) { return v >= 0.999f ? String ("OPEN") : String (roundToInt (v * 100.0f)) + " %"; })));
+    }
 
     return layout;
 }
@@ -222,6 +264,18 @@ void RtxAudioProcessor::forwardParameters() noexcept
     const auto lengthIndex = std::clamp (static_cast<int> (sceneLengthParam->load (relaxed)), 0,
                                          static_cast<int> (fx::SceneFx::lengthChoices.size()) - 1);
     scene->setLengthBeats (fx::SceneFx::lengthChoices[static_cast<std::size_t> (lengthIndex)]);
+
+    xpad->setEnabled (xpadOnParam->load (relaxed) >= 0.5f);
+    xpad->setSource (static_cast<int> (xpadSourceParam->load (relaxed)));
+    xpad->setQuantize (xpadQuantizeParam->load (relaxed) >= 0.5f);
+    for (std::size_t s = 0; s < fx::XPadFx::kNumSounds; ++s)
+    {
+        const auto slot = static_cast<int> (s);
+        xpad->setSoundLevel (slot, xpadLevelParams[s]->load (relaxed));
+        xpad->setSoundPitch (slot, xpadPitchParams[s]->load (relaxed));
+        xpad->setSoundDecay (slot, xpadDecayParams[s]->load (relaxed));
+        xpad->setSoundFilter (slot, xpadFilterParams[s]->load (relaxed));
+    }
 }
 
 juce::AudioProcessorEditor* RtxAudioProcessor::createEditor()
