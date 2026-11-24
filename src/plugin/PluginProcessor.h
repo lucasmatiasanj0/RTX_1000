@@ -114,6 +114,7 @@ public:
     bool isLinkEnabled() const noexcept { return linkEnabled.load (std::memory_order_relaxed); }
 
 private:
+    static bool isStandalone();
     void timerCallback() override;
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 

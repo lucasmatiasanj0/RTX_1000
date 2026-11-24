@@ -1,5 +1,7 @@
 # Configure Voicemeeter Banana for RTX-1000 through VoicemeeterRemote64.dll:
-#   A1 = DDJ-FLX4 (KS), insert enabled on the Voicemeeter Input (VAIO) L/R = insert channels 7/8.
+#   A1 = DDJ-FLX4 (WDM), insert enabled on the Voicemeeter Input (VAIO) channels 1-4
+#   = insert channels 7-10: master (7/8) AND headphone cue (9/10), so both take the
+#   same route through RTX-1000 and stay in time with each other.
 param([switch]$Apply)
 
 $dll = 'C:\Program Files (x86)\VB\Voicemeeter\VoicemeeterRemote64.dll'
@@ -38,12 +40,12 @@ for ($i = 0; $i -lt [VM]::VBVMR_Output_GetDeviceNumber(); ++$i) {
 
 function Show-State {
   $s = New-Object Text.StringBuilder 512; [void][VM]::VBVMR_GetParameterStringA('Bus[0].device.name', $s); "A1 device now: '$($s.ToString())'"
-  foreach ($ch in 6, 7) { $v = 0; [void][VM]::VBVMR_GetParameterFloat("Patch.Insert[$ch]", [ref]$v); "insert channel $($ch + 1): $v" }
+  foreach ($ch in 6, 7, 8, 9) { $v = 0; [void][VM]::VBVMR_GetParameterFloat("Patch.Insert[$ch]", [ref]$v); "insert channel $($ch + 1): $v" }
 }
 
 if ($Apply) {
   if ($flx) { "set A1 = WDM '$flx': " + [VM]::VBVMR_SetParameterStringA('Bus[0].device.wdm', $flx) } else { 'no WDM device with FLX4 in its name - A1 left unchanged' }
-  foreach ($ch in 6, 7) { "enable insert channel $($ch + 1): " + [VM]::VBVMR_SetParameterFloat("Patch.Insert[$ch]", 1.0) }
+  foreach ($ch in 6, 7, 8, 9) { "enable insert channel $($ch + 1): " + [VM]::VBVMR_SetParameterFloat("Patch.Insert[$ch]", 1.0) }
   for ($i = 0; $i -lt 30; ++$i) { [void][VM]::VBVMR_IsParametersDirty(); Start-Sleep -Milliseconds 100 }
 }
 Show-State

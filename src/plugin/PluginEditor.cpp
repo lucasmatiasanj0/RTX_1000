@@ -645,8 +645,14 @@ juce::String RtxAudioProcessorEditor::describeLatency() const
             const int buffer = device->getCurrentBufferSizeSamples();
             const double ms = sr > 0.0 ? (in + out) * 1000.0 / sr : 0.0;
 
+            // Cue routed through us too = headphones and speakers take the same path (in sync).
+            const auto* cueBus = processor.getBus (false, 1);
+            const bool cueInSync = cueBus != nullptr && cueBus->isEnabled()
+                                && device->getActiveOutputChannels().countNumberOfSetBits() >= 4;
+
             return device->getTypeName() + " | " + juce::String (sr / 1000.0, 1) + " kHz | buffer "
-                 + juce::String (buffer) + " | round-trip " + juce::String (ms, 2) + " ms (driver-reported)";
+                 + juce::String (buffer) + " | round-trip " + juce::String (ms, 2) + " ms (driver-reported)"
+                 + (cueInSync ? " | cue in sync" : " | cue NOT routed through RTX-1000");
         }
         return "No audio device - open Options > Audio/MIDI Settings";
     }

@@ -25,7 +25,12 @@ void storePeak (std::atomic<float>& target, float value)
 RtxAudioProcessor::RtxAudioProcessor()
     : AudioProcessor (BusesProperties()
                           .withInput ("Input", juce::AudioChannelSet::stereo(), true)
-                          .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+                          .withOutput ("Output", juce::AudioChannelSet::stereo(), true)
+                          // Headphone cue: passed through untouched, so the cue and the master
+                          // take exactly the same route (same latency) to the controller.
+                          // On by default in the standalone app, optional in a plug-in host.
+                          .withInput ("Cue", juce::AudioChannelSet::stereo(), isStandalone())
+                          .withOutput ("Cue", juce::AudioChannelSet::stereo(), isStandalone())),
       state (*this, nullptr, "RTX1000", createLayout())
 {
     fxOnParam    = state.getRawParameterValue (ParamIDs::fxOn);
@@ -233,16 +238,29 @@ juce::AudioProcessorValueTreeState::ParameterLayout RtxAudioProcessor::createLay
     return layout;
 }
 
+bool RtxAudioProcessor::isStandalone()
+{
+    return juce::PluginHostType::getPluginLoadedAs() == juce::AudioProcessor::wrapperType_Standalone;
+}
+
 bool RtxAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
     const auto out = layouts.getMainOutputChannelSet();
-    return (out == juce::AudioChannelSet::stereo() || out == juce::AudioChannelSet::mono())
-        && layouts.getMainInputChannelSet() == out;
+    const bool mainOk = (out == juce::AudioChannelSet::stereo() || out == juce::AudioChannelSet::mono())
+                     && layouts.getMainInputChannelSet() == out;
+
+    // Cue bus: off, or stereo in and out together.
+    const auto cueIn = layouts.inputBuses.size() > 1 ? layouts.inputBuses[1] : juce::AudioChannelSet::disabled();
+    const auto cueOut = layouts.outputBuses.size() > 1 ? layouts.outputBuses[1] : juce::AudioChannelSet::disabled();
+    const bool cueOk = cueIn == cueOut && (cueIn.isDisabled() || cueIn == juce::AudioChannelSet::stereo());
+
+    return mainOk && cueOk;
 }
 
 void RtxAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
-    engine.prepare (sampleRate, samplesPerBlock, getTotalNumOutputChannels());
+    // The engine (effects) only ever sees the main bus; the cue bus is never touched.
+    engine.prepare (sampleRate, samplesPerBlock, getMainBusNumOutputChannels());
 
     // Apply current parameter values without ramps.
     lastBpmParam = -1.0f;
@@ -263,16 +281,18 @@ void RtxAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     juce::ScopedNoDenormals noDenormals;
     const auto start = juce::Time::getHighResolutionTicks();
 
-    const int numIn = getTotalNumInputChannels();
-    const int numOut = getTotalNumOutputChannels();
+    // Channels 0..mainCh-1 are the master (processed); any channels after that are the
+    // cue bus, which is left exactly as it arrived: in-place processing makes the
+    // output bit-identical to the input, with the same (zero) added latency.
+    const int mainCh = std::min (getMainBusNumInputChannels(), getMainBusNumOutputChannels());
     const int numSamples = buffer.getNumSamples();
 
-    for (int ch = numIn; ch < numOut; ++ch)
+    for (int ch = getTotalNumInputChannels(); ch < getTotalNumOutputChannels(); ++ch)
         buffer.clear (ch, 0, numSamples);
 
     midi.clear(); // MIDI learn arrives in a later step
 
-    storePeak (inputPeak, peakOf (buffer, numIn, numSamples));
+    storePeak (inputPeak, peakOf (buffer, mainCh, numSamples));
 
     forwardParameters();
 
@@ -291,9 +311,9 @@ void RtxAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     linkFollowing.store (following, std::memory_order_relaxed);
     samplesProcessed += numSamples;
 
-    engine.process (buffer.getArrayOfWritePointers(), numOut, numSamples);
+    engine.process (buffer.getArrayOfWritePointers(), mainCh, numSamples);
 
-    storePeak (outputPeak, peakOf (buffer, numOut, numSamples));
+    storePeak (outputPeak, peakOf (buffer, mainCh, numSamples));
 
     const double elapsed = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - start);
     const double available = numSamples / std::max (getSampleRate(), 1.0);
