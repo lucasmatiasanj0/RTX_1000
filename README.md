@@ -9,6 +9,7 @@ to the input.
 Built with C++20 and [JUCE](https://juce.com) as a **standalone .exe** and a
 **VST3** from one codebase. The artwork is original, with no third-party logos or names.
 
+- Architecture and project report (diagrams, decisions, status): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - How to route rekordbox → app → DDJ-FLX4: [docs/ROUTING.md](docs/ROUTING.md)
 - Plan and status: [docs/ROADMAP.md](docs/ROADMAP.md)
 
