@@ -60,8 +60,11 @@ RtxAudioProcessor::RtxAudioProcessor()
         xpadFilterParams[s] = state.getRawParameterValue (ParamIDs::xpadFilter[s]);
     }
 
+    releaseOnParam     = state.getRawParameterValue (ParamIDs::releaseOn);
+    releaseFxParam     = state.getRawParameterValue (ParamIDs::releaseFx);
+    releaseLengthParam = state.getRawParameterValue (ParamIDs::releaseLength);
+
     // Chain order (blueprint section 4): Isolate → Scene → X-Pad → Release.
-    // Release is added here when it is implemented.
     auto isolateFx = std::make_unique<fx::IsolateFx>();
     isolate = isolateFx.get();
     engine.addSection (std::move (isolateFx));
@@ -73,6 +76,32 @@ RtxAudioProcessor::RtxAudioProcessor()
     auto xpadFx = std::make_unique<fx::XPadFx>();
     xpad = xpadFx.get();
     engine.addSection (std::move (xpadFx));
+
+    auto releaseFx = std::make_unique<fx::ReleaseFx>();
+    release = releaseFx.get();
+    engine.addSection (std::move (releaseFx));
+}
+
+void RtxAudioProcessor::setParameter (const char* id, float value)
+{
+    if (auto* p = state.getParameter (id))
+        p->setValueNotifyingHost (p->convertTo0to1 (value));
+}
+
+void RtxAudioProcessor::triggerRelease()
+{
+    if (releaseOnParam->load() < 0.5f)
+        return;
+
+    release->trigger();
+
+    // Every other section back to neutral; each one ramps there without clicks.
+    scene->requestAuto (fx::SceneFx::AutoRequest::cancel);
+    setParameter (ParamIDs::sceneDepth, 0.0f);
+    for (auto* id : ParamIDs::isoLevel)
+        setParameter (id, 0.0f);
+    setParameter (ParamIDs::isoAmount, 0.0f);
+    xpad->touch (-1);
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout RtxAudioProcessor::createLayout()
@@ -167,6 +196,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout RtxAudioProcessor::createLay
                                                            AudioParameterFloatAttributes().withStringFromValueFunction (
                                                                [] (float v, int) { return v >= 0.999f ? String ("OPEN") : String (roundToInt (v * 100.0f)) + " %"; })));
     }
+
+    // Release FX
+    StringArray releaseNames, releaseLengths;
+    for (auto* n : fx::ReleaseFx::effectNames) releaseNames.add (n);
+    for (auto* n : fx::ReleaseFx::lengthNames) releaseLengths.add (n);
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::releaseOn, 1 }, "Release On", true));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::releaseFx, 1 }, "Release FX", releaseNames, 0));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::releaseLength, 1 }, "Release Length", releaseLengths, 2));
 
     return layout;
 }
@@ -276,6 +313,12 @@ void RtxAudioProcessor::forwardParameters() noexcept
         xpad->setSoundDecay (slot, xpadDecayParams[s]->load (relaxed));
         xpad->setSoundFilter (slot, xpadFilterParams[s]->load (relaxed));
     }
+
+    release->setEnabled (releaseOnParam->load (relaxed) >= 0.5f);
+    release->setEffect (static_cast<int> (releaseFxParam->load (relaxed)));
+    const auto releaseIndex = std::clamp (static_cast<int> (releaseLengthParam->load (relaxed)), 0,
+                                          static_cast<int> (fx::ReleaseFx::lengthChoices.size()) - 1);
+    release->setLengthBeats (fx::ReleaseFx::lengthChoices[static_cast<std::size_t> (releaseIndex)]);
 }
 
 juce::AudioProcessorEditor* RtxAudioProcessor::createEditor()

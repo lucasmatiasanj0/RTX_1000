@@ -2,6 +2,7 @@
 
 #include "engine/Engine.h"
 #include "fx/IsolateFx.h"
+#include "fx/ReleaseFx.h"
 #include "fx/SceneFx.h"
 #include "fx/XPadFx.h"
 
@@ -38,6 +39,10 @@ namespace ParamIDs
     inline constexpr const char* xpadPitch[]  = { "xpadKickPitch", "xpadSnarePitch", "xpadClapPitch", "xpadHatPitch" };
     inline constexpr const char* xpadDecay[]  = { "xpadKickDecay", "xpadSnareDecay", "xpadClapDecay", "xpadHatDecay" };
     inline constexpr const char* xpadFilter[] = { "xpadKickFilter", "xpadSnareFilter", "xpadClapFilter", "xpadHatFilter" };
+
+    inline constexpr const char* releaseOn     = "releaseOn";
+    inline constexpr const char* releaseFx     = "releaseFx";
+    inline constexpr const char* releaseLength = "releaseLength";
 }
 
 /**
@@ -81,6 +86,13 @@ public:
     fx::SceneFx& getSceneFx() noexcept { return *scene; }
     fx::IsolateFx& getIsolateFx() noexcept { return *isolate; }
     fx::XPadFx& getXPadFx() noexcept { return *xpad; }
+    fx::ReleaseFx& getReleaseFx() noexcept { return *release; }
+
+    /**
+     * The RELEASE action (message thread): plays the selected release effect and
+     * returns Isolate, Scene and X-Pad to neutral so the mix comes back clean.
+     */
+    void triggerRelease();
 
     /** Audio-thread load as a fraction of the available block time (0..1+). */
     float getCpuLoad() const noexcept { return cpuLoad.load (std::memory_order_relaxed); }
@@ -120,6 +132,13 @@ private:
     std::atomic<float>* xpadQuantizeParam = nullptr;
     std::array<std::atomic<float>*, fx::XPadFx::kNumSounds> xpadLevelParams {}, xpadPitchParams {},
                                                             xpadDecayParams {}, xpadFilterParams {};
+
+    fx::ReleaseFx* release = nullptr; // owned by engine
+    std::atomic<float>* releaseOnParam = nullptr;
+    std::atomic<float>* releaseFxParam = nullptr;
+    std::atomic<float>* releaseLengthParam = nullptr;
+
+    void setParameter (const char* id, float value);
 
     void forwardParameters() noexcept;
 

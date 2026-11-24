@@ -295,6 +295,20 @@ RtxAudioProcessorEditor::RtxAudioProcessorEditor (RtxAudioProcessor& p)
     xpadKnobs[1].getProperties().set ("bipolar", true);
     xpadKnobs[1].setDoubleClickReturnValue (true, 0.0);
 
+    // Release FX
+    releaseOnButton.setClickingTogglesState (true);
+    releaseOnButton.setTooltip ("Release FX on/off");
+    releaseButton.setTooltip ("Play the release effect and clear every other effect (R)");
+    releaseButton.setColour (juce::TextButton::buttonColourId, Colours::breakDown.withAlpha (0.25f));
+    releaseButton.setColour (juce::TextButton::buttonOnColourId, Colours::breakDown);
+    releaseButton.onClick = [this] { doRelease(); };
+    releaseLengthLabel.setJustificationType (juce::Justification::centred);
+    releaseLengthLabel.setBorderSize ({});
+    for (juce::Component* c : { static_cast<juce::Component*> (&releaseOnButton), static_cast<juce::Component*> (&releaseButton),
+                                static_cast<juce::Component*> (&releaseFxBox), static_cast<juce::Component*> (&releaseLengthBox),
+                                static_cast<juce::Component*> (&releaseLengthLabel) })
+        addAndMakeVisible (c);
+
     auto& s = processor.getState();
 
     // ComboBox items must exist before the attachments connect.
@@ -309,6 +323,12 @@ RtxAudioProcessorEditor::RtxAudioProcessorEditor (RtxAudioProcessor& p)
     fill (isoFxBox, ParamIDs::isoFx);
     fill (isoDivBox, ParamIDs::isoTransDiv);
     fill (xpadSourceBox, ParamIDs::xpadSource);
+    fill (releaseFxBox, ParamIDs::releaseFx);
+    fill (releaseLengthBox, ParamIDs::releaseLength);
+
+    releaseOnAttachment     = std::make_unique<ButtonAttachment> (s, ParamIDs::releaseOn, releaseOnButton);
+    releaseFxAttachment     = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (s, ParamIDs::releaseFx, releaseFxBox);
+    releaseLengthAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (s, ParamIDs::releaseLength, releaseLengthBox);
 
     xpadOnAttachment       = std::make_unique<ButtonAttachment> (s, ParamIDs::xpadOn, xpadOnButton);
     xpadQuantizeAttachment = std::make_unique<ButtonAttachment> (s, ParamIDs::xpadQuantize, xpadQuantizeButton);
@@ -416,6 +436,13 @@ void RtxAudioProcessorEditor::attachSoundKnobs (int source)
     xpadKnobAttachments[3] = std::make_unique<SliderAttachment> (s, ParamIDs::xpadFilter[i], xpadKnobs[3]);
 }
 
+void RtxAudioProcessorEditor::doRelease()
+{
+    // The processor clears X-Pad too; drop any keyboard hold so it doesn't restart.
+    keyHeld = -1;
+    processor.triggerRelease();
+}
+
 void RtxAudioProcessorEditor::updateXPadTouch()
 {
     // The mouse on the strip wins over the keyboard.
@@ -454,6 +481,7 @@ bool RtxAudioProcessorEditor::keyPressed (const juce::KeyPress& key)
     if (c == 'i') { isoOnButton.triggerClick(); return true; }
     if (c >= '1' && c <= '3') { toggleKill (static_cast<int> (c - '1')); return true; }
     if (c == 'x') { xpadOnButton.triggerClick(); return true; }
+    if (c == 'r') { doRelease(); return true; }
     if ((c >= '6' && c <= '9') || c == '0') return true; // X-Pad hold keys, handled in keyStateChanged
     if (key == juce::KeyPress::rightKey) { nudgeScene (0.05f); return true; }
     if (key == juce::KeyPress::leftKey)  { nudgeScene (-0.05f); return true; }
@@ -536,6 +564,7 @@ void RtxAudioProcessorEditor::timerCallback()
     autoBreakButton.setToggleState (autoDir < 0, juce::dontSendNotification);
 
     xpadStrip.setRolling (processor.getXPadFx().getDisplayedDivision());
+    releaseButton.setToggleState (processor.getReleaseFx().isActive(), juce::dontSendNotification);
 
     repaint (tapButton.getBounds().expanded (juce::roundToInt (32.0f * getHeight() / 540.0f)));
     repaint (sceneKnob.getBounds().expanded (8));
@@ -684,10 +713,29 @@ void RtxAudioProcessorEditor::resized()
         sceneKnob.setTextBoxStyle (juce::Slider::TextBoxBelow, false, juce::roundToInt (110 * scale), juce::roundToInt (20 * scale));
     }
 
-    // Master wet/dry lives in the Release panel until Release FX arrives.
+    // Release FX panel: [ON | effect] [LENGTH] [RELEASE] and the master wet/dry below.
     {
         auto release = prop (0.72f, 0.12f, 0.18f, 0.56f).reduced (juce::roundToInt (12 * scale));
-        auto knob = release.removeFromBottom (juce::roundToInt (release.getHeight() * 0.55f));
+        release.removeFromTop (juce::roundToInt (16 * scale)); // panel title
+
+        const int rowH = juce::roundToInt (24 * scale);
+        const int gap = juce::roundToInt (6 * scale);
+
+        auto top = release.removeFromTop (rowH);
+        releaseOnButton.setBounds (top.removeFromLeft (top.getWidth() / 4).reduced (2, 0));
+        top.removeFromLeft (gap / 2);
+        releaseFxBox.setBounds (top.reduced (2, 0));
+        release.removeFromTop (gap);
+
+        auto lengthRow = release.removeFromTop (rowH);
+        releaseLengthLabel.setBounds (lengthRow.removeFromLeft (lengthRow.getWidth() / 3));
+        releaseLengthBox.setBounds (lengthRow.reduced (2, 0));
+        release.removeFromTop (gap);
+
+        releaseButton.setBounds (release.removeFromTop (juce::roundToInt (44 * scale)).reduced (2, 0));
+        release.removeFromTop (gap);
+
+        auto knob = release;
         mixLabel.setBounds (knob.removeFromBottom (juce::roundToInt (16 * scale)));
         const int side = std::min (knob.getWidth(), knob.getHeight());
         mixKnob.setBounds (knob.withSizeKeepingCentre (side, side));

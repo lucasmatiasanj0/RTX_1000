@@ -17,7 +17,7 @@ Built with C++20 and [JUCE](https://juce.com) as a **standalone .exe** and a
 ```
 src/dsp/      JUCE-free DSP building blocks (header-only)
 src/engine/   Engine: chain, true bypass, wet/dry, limiter, clock (JUCE-free)
-src/fx/       Effect sections (Isolate, Scene and X-Pad FX so far), JUCE-free
+src/fx/       Effect sections: Isolate, Scene, X-Pad, Release (JUCE-free)
 src/plugin/   JUCE AudioProcessor + editor (Standalone and VST3)
 tests/        Unit tests for DSP and engine (no JUCE needed)
 ```
@@ -77,3 +77,4 @@ cmake --build build-tests
 | 1 / 2 / 3 | Kill / restore LOW / MID / HI |
 | X | X-Pad FX on / off |
 | Hold 6 / 7 / 8 / 9 / 0 | X-Pad roll at 1/1, 1/2, 1/4, 1/8, 1/16 beat (like holding the strip) |
+| R | RELEASE: play the release effect and clear all other effects |

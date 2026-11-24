@@ -16,7 +16,8 @@ add_library(rtx_engine STATIC
     src/engine/Engine.cpp
     src/fx/IsolateFx.cpp
     src/fx/SceneFx.cpp
-    src/fx/XPadFx.cpp)
+    src/fx/XPadFx.cpp
+    src/fx/ReleaseFx.cpp)
 target_include_directories(rtx_engine PUBLIC src)
 target_compile_features(rtx_engine PUBLIC cxx_std_20)
 set_target_properties(rtx_engine PROPERTIES POSITION_INDEPENDENT_CODE ON) # linked into the VST3 shared library
@@ -37,6 +38,7 @@ if(RTX_BUILD_TESTS)
     tests/SceneFxTests.cpp
     tests/IsolateFxTests.cpp
     tests/XPadFxTests.cpp
+    tests/ReleaseFxTests.cpp
     tests/EngineTests.cpp)
     target_link_libraries(rtx_tests PRIVATE rtx_engine)
     add_test(NAME rtx_tests COMMAND rtx_tests)

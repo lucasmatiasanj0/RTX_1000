@@ -111,6 +111,12 @@ private:
     void updateXPadTouch();
     void attachSoundKnobs (int source);
 
+    // Release FX
+    juce::TextButton releaseOnButton { "ON" }, releaseButton { "RELEASE" };
+    juce::ComboBox releaseFxBox, releaseLengthBox;
+    juce::Label releaseLengthLabel { {}, "LENGTH" };
+    void doRelease();
+
     void toggleAuto (int direction);
     void nudgeScene (float delta);
     juce::Label statusLabel;
@@ -128,6 +134,8 @@ private:
     std::unique_ptr<ButtonAttachment> xpadOnAttachment, xpadQuantizeAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> xpadSourceAttachment;
     std::array<std::unique_ptr<SliderAttachment>, 4> xpadKnobAttachments;
+    std::unique_ptr<ButtonAttachment> releaseOnAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> releaseFxAttachment, releaseLengthAttachment;
 
     float beatFlash = 0.0f;
     int lastBeat = -1;
