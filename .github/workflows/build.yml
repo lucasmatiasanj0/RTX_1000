@@ -18,6 +18,19 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
+  leonardo:
+    name: Leonardo controller sketch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/compile-sketches@v1
+        with:
+          fqbn: arduino:avr:leonardo
+          sketch-paths: |
+            - hardware/leonardo/RTX1000_Controller
+          libraries: |
+            - name: MIDIUSB
+
   windows:
     name: Windows x64 (Standalone + VST3)
     runs-on: windows-latest

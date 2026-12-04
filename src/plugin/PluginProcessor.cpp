@@ -1,6 +1,8 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
+#include "control/MidiMap.h"
+
 namespace rtx
 {
 
@@ -90,7 +92,15 @@ RtxAudioProcessor::RtxAudioProcessor()
 
     // Link is switched on/off from the message thread (it is not real-time safe).
     timerCallback();
-    startTimerHz (5);
+    juce::Timer::startTimerHz (5);
+
+    juce::HighResolutionTimer::startTimer (2); // controller MIDI polling
+}
+
+RtxAudioProcessor::~RtxAudioProcessor()
+{
+    juce::HighResolutionTimer::stopTimer();
+    juce::Timer::stopTimer();
 }
 
 void RtxAudioProcessor::timerCallback()
@@ -289,7 +299,14 @@ void RtxAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     for (int ch = getTotalNumInputChannels(); ch < getTotalNumOutputChannels(); ++ch)
         buffer.clear (ch, 0, numSamples);
 
-    midi.clear(); // MIDI learn arrives in a later step
+    // Controller MIDI: hand off to the control thread (no parameter work on the audio thread).
+    for (const auto meta : midi)
+    {
+        const auto* raw = meta.data;
+        if (meta.numBytes == 3)
+            midiQueue.push ({ raw[0], raw[1], raw[2] });
+    }
+    midi.clear();
 
     storePeak (inputPeak, peakOf (buffer, mainCh, numSamples));
 
@@ -389,6 +406,73 @@ void RtxAudioProcessor::forwardParameters() noexcept
     const auto releaseIndex = std::clamp (static_cast<int> (releaseLengthParam->load (relaxed)), 0,
                                           static_cast<int> (fx::ReleaseFx::lengthChoices.size()) - 1);
     release->setLengthBeats (fx::ReleaseFx::lengthChoices[static_cast<std::size_t> (releaseIndex)]);
+}
+
+void RtxAudioProcessor::hiResTimerCallback()
+{
+    control::ShortMidi m;
+    while (midiQueue.pop (m))
+    {
+        midiActivity.fetch_add (1, std::memory_order_relaxed);
+        applyMidi (m.status, m.data1, m.data2);
+    }
+}
+
+void RtxAudioProcessor::applyMidi (std::uint8_t status, std::uint8_t data1, std::uint8_t data2)
+{
+    using K = control::MidiAction::Kind;
+    const auto action = control::mapMidi (status, data1, data2);
+
+    auto* param = action.paramId != nullptr ? state.getParameter (action.paramId) : nullptr;
+
+    switch (action.kind)
+    {
+        case K::none:
+            break;
+
+        case K::setNormalised:
+            if (param != nullptr)
+                param->setValueNotifyingHost (action.value);
+            break;
+
+        case K::toggle:
+            if (param != nullptr)
+                param->setValueNotifyingHost (param->getValue() >= 0.5f ? 0.0f : 1.0f);
+            break;
+
+        case K::nextChoice:
+            if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (param))
+            {
+                const int next = (choice->getIndex() + 1) % choice->choices.size();
+                choice->setValueNotifyingHost (choice->convertTo0to1 (static_cast<float> (next)));
+            }
+            break;
+
+        case K::tap:
+            setParameter (ParamIDs::autoBpm, 0.0f); // tapping means "I set the tempo", as on screen
+            engine.requestTap();
+            break;
+
+        case K::release:   triggerRelease(); break;
+        case K::autoBuild: toggleSceneAuto (1); break;
+        case K::autoBreak: toggleSceneAuto (-1); break;
+    }
+}
+
+void RtxAudioProcessor::toggleSceneAuto (int direction)
+{
+    using R = fx::SceneFx::AutoRequest;
+
+    if (scene->getAutoDirection() == direction)
+    {
+        scene->requestAuto (R::cancel);
+        return;
+    }
+
+    // Auto ramps from the centre, so park the knob there first (no jump when it is cancelled).
+    if (auto* p = state.getParameter (ParamIDs::sceneDepth))
+        p->setValueNotifyingHost (p->convertTo0to1 (0.0f));
+    scene->requestAuto (direction > 0 ? R::build : R::breakDown);
 }
 
 juce::AudioProcessorEditor* RtxAudioProcessor::createEditor()

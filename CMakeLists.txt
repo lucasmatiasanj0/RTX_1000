@@ -41,6 +41,7 @@ if(RTX_BUILD_TESTS)
     tests/XPadFxTests.cpp
     tests/ReleaseFxTests.cpp
     tests/SyncTests.cpp
+    tests/MidiControlTests.cpp
     tests/EngineTests.cpp)
     target_link_libraries(rtx_tests PRIVATE rtx_engine)
     add_test(NAME rtx_tests COMMAND rtx_tests)
@@ -119,5 +120,15 @@ if(RTX_BUILD_PLUGIN)
         target_compile_definitions(RTX1000 PUBLIC RTX_WITH_LINK=1)
         target_link_libraries(RTX1000 PRIVATE Ableton::Link)
         message(STATUS "RTX-1000: Ableton Link enabled")
+    endif()
+
+    if(RTX_BUILD_TESTS)
+        # End-to-end controller test against the real processor (needs JUCE).
+        add_executable(rtx_plugin_tests tests/PluginMidiTests.cpp)
+        target_link_libraries(rtx_plugin_tests PRIVATE RTX1000 rtx_engine)
+        # Same headers and settings as the plug-in code, without compiling JUCE a second time.
+        target_include_directories(rtx_plugin_tests PRIVATE $<TARGET_PROPERTY:RTX1000,INCLUDE_DIRECTORIES>)
+        target_compile_definitions(rtx_plugin_tests PRIVATE $<TARGET_PROPERTY:RTX1000,COMPILE_DEFINITIONS>)
+        add_test(NAME rtx_plugin_tests COMMAND rtx_plugin_tests)
     endif()
 endif()

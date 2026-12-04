@@ -425,7 +425,33 @@ RtxAudioProcessorEditor::RtxAudioProcessorEditor (RtxAudioProcessor& p)
         holder->getMuteInputValue().setValue (false);
    #endif
 
+    scanForController();
     startTimerHz (30);
+}
+
+void RtxAudioProcessorEditor::scanForController()
+{
+   #if JucePlugin_Build_Standalone
+    // Enable the RTX-1000 controller as soon as it is plugged in; no trip to the settings needed.
+    // rekordbox keeps the DDJ-FLX4: only devices that look like our Arduino are enabled here.
+    if (auto* holder = juce::StandalonePluginHolder::getInstance())
+    {
+        juce::String found;
+        for (const auto& device : juce::MidiInput::getAvailableDevices())
+        {
+            const bool isController = device.name.containsIgnoreCase ("Leonardo")
+                                   || device.name.containsIgnoreCase ("Arduino")
+                                   || device.name.containsIgnoreCase ("RTX");
+            if (! isController)
+                continue;
+
+            if (! holder->deviceManager.isMidiInputDeviceEnabled (device.identifier))
+                holder->deviceManager.setMidiInputDeviceEnabled (device.identifier, true);
+            found = device.name;
+        }
+        controllerName = found;
+    }
+   #endif
 }
 
 RtxAudioProcessorEditor::~RtxAudioProcessorEditor()
@@ -443,19 +469,7 @@ void RtxAudioProcessorEditor::tap()
 
 void RtxAudioProcessorEditor::toggleAuto (int direction)
 {
-    auto& scene = processor.getSceneFx();
-    using R = fx::SceneFx::AutoRequest;
-
-    if (scene.getAutoDirection() == direction)
-    {
-        scene.requestAuto (R::cancel);
-        return;
-    }
-
-    // Auto ramps from the centre, so park the knob there first (no jump when it is cancelled).
-    if (auto* p = processor.getState().getParameter (ParamIDs::sceneDepth))
-        p->setValueNotifyingHost (p->convertTo0to1 (0.0f));
-    scene.requestAuto (direction > 0 ? R::build : R::breakDown);
+    processor.toggleSceneAuto (direction);
 }
 
 void RtxAudioProcessorEditor::toggleKill (int band)
@@ -692,6 +706,29 @@ void RtxAudioProcessorEditor::timerCallback()
     outMeter.setLevel (processor.getOutputPeak());
     processor.resetPeaks();
 
+    if (--controllerScanCountdown <= 0)
+    {
+        controllerScanCountdown = 60; // every 2 s at 30 Hz: picks up hot-plugging
+        scanForController();
+    }
+
+    const auto activity = processor.getMidiActivity();
+    if (activity != lastMidiActivity)
+    {
+        lastMidiActivity = activity;
+        midiFlashFrames = 6;
+    }
+    else if (midiFlashFrames > 0)
+    {
+        --midiFlashFrames;
+    }
+
+    juce::String controllerText;
+    if (controllerName.isNotEmpty())
+        controllerText = " | " + controllerName + (midiFlashFrames > 0 ? " [MIDI]" : "");
+    else if (midiFlashFrames > 0)
+        controllerText = " | [MIDI]";
+
     const float limiterGr = juce::Decibels::gainToDecibels (engine.getLimiterGain());
     updateAutoSync();
     autoSyncButton.setToggleState (autoSyncRunning, juce::dontSendNotification);
@@ -713,7 +750,8 @@ void RtxAudioProcessorEditor::timerCallback()
     statusLabel.setText (describeLatency() + linkText
                              + " | CPU " + juce::String (juce::roundToInt (processor.getCpuLoad() * 100.0f)) + " %"
                              + (limiterGr < -0.05f ? " | limiting " + juce::String (limiterGr, 1) + " dB" : juce::String())
-                             + (engine.isFullyBypassed() ? " | TRUE BYPASS" : ""),
+                             + (engine.isFullyBypassed() ? " | TRUE BYPASS" : "")
+                             + controllerText,
                          juce::dontSendNotification);
 
     const int autoDir = processor.getSceneFx().getAutoDirection();

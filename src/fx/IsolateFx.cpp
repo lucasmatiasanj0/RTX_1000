@@ -56,7 +56,10 @@ void IsolateFx::reset() noexcept
 
 void IsolateFx::setBandLevelDb (int band, float db) noexcept
 {
-    bandLevelDb[static_cast<std::size_t> (std::clamp (band, 0, kNumBands - 1))] = std::clamp (db, kKillDb, kMaxDb);
+    // Within 0.05 dB of zero counts as exactly 0 dB, so knobs and MIDI controllers whose
+    // centre lands a hair off zero (skewed ranges, float rounding) still give a bit-identical pass.
+    const float snapped = std::fabs (db) < 0.05f ? 0.0f : db;
+    bandLevelDb[static_cast<std::size_t> (std::clamp (band, 0, kNumBands - 1))] = std::clamp (snapped, kKillDb, kMaxDb);
 }
 
 void IsolateFx::setEffect (int index) noexcept

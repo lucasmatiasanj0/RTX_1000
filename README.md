@@ -12,6 +12,7 @@ Built with C++20 and [JUCE](https://juce.com) as a **standalone .exe** and a
 - Architecture and project report (diagrams, decisions, status): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - How to route rekordbox → app → DDJ-FLX4: [docs/ROUTING.md](docs/ROUTING.md)
 - Plan and status: [docs/ROADMAP.md](docs/ROADMAP.md)
+- Hardware knobs and buttons with an Arduino Leonardo: [docs/CONTROLLER.md](docs/CONTROLLER.md)
 
 ## Layout
 
@@ -19,7 +20,9 @@ Built with C++20 and [JUCE](https://juce.com) as a **standalone .exe** and a
 src/dsp/      JUCE-free DSP building blocks (header-only)
 src/engine/   Engine: chain, true bypass, wet/dry, limiter, clock (JUCE-free)
 src/fx/       Effect sections: Isolate, Scene, X-Pad, Release (JUCE-free)
+src/control/  Hardware controller MIDI map and lock-free MIDI queue (JUCE-free)
 src/plugin/   JUCE AudioProcessor + editor (Standalone and VST3)
+hardware/     Arduino Leonardo controller sketch
 tests/        Unit tests for DSP and engine (no JUCE needed)
 ```
 

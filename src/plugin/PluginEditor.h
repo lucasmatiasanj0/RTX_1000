@@ -158,6 +158,13 @@ private:
     std::unique_ptr<ButtonAttachment> releaseOnAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> releaseFxAttachment, releaseLengthAttachment;
 
+    // Hardware controller (Arduino Leonardo, see docs/CONTROLLER.md)
+    void scanForController();
+    juce::String controllerName;
+    int controllerScanCountdown = 0;
+    std::uint32_t lastMidiActivity = 0;
+    int midiFlashFrames = 0;
+
     float beatFlash = 0.0f;
     int lastBeat = -1;
 
