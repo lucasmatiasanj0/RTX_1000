@@ -14,7 +14,7 @@ Follows section 12 of the blueprint ("Virtual RMX-1000 – Blueprint & Action Pl
 | 8 | **X-Pad FX:** sample playback, quantized rolls, beat-repeat | ⬜ |
 | 9 | **Release FX:** Vinyl Brake, Echo, Back Spin, reset-all | ⬜ |
 | 10 | **UI:** full layout, meters, shortcuts | 🟡 header, Isolate and Scene FX panels, meters, shortcuts; X-Pad and Release panels pending |
-| 11 | **MIDI learn** and presets | ⬜ |
+| 11 | **MIDI learn** and presets | 🟡 fixed MIDI map for the Arduino Leonardo controller (docs/CONTROLLER.md), auto-enabled in the app; MIDI learn, soft takeover, LED feedback and presets still to do |
 | 12 | **Quality pass:** listening tests, CPU < 15 % of one core, no dropouts at 64 samples, 4-hour run | ⬜ |
 | 13 | **Packaging:** installer, code signing, user guide | ⬜ |
 

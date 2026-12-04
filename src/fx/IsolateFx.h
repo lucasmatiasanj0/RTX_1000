@@ -6,6 +6,7 @@
 #include "../engine/FxSection.h"
 
 #include <array>
+#include <cmath>
 
 namespace rtx::fx
 {

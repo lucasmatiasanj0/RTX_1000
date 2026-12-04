@@ -1,5 +1,7 @@
 #pragma once
 
+#include "control/MidiQueue.h"
+#include "control/ParamIDs.h"
 #include "engine/Engine.h"
 #include "fx/IsolateFx.h"
 #include "fx/SceneFx.h"
@@ -9,37 +11,18 @@
 namespace rtx
 {
 
-namespace ParamIDs
-{
-    inline constexpr const char* fxOn      = "fxOn";
-    inline constexpr const char* mix       = "mix";
-    inline constexpr const char* limiterOn = "limiterOn";
-    inline constexpr const char* bpm       = "bpm";
-
-    inline constexpr const char* sceneOn     = "sceneOn";
-    inline constexpr const char* sceneDepth  = "sceneDepth";
-    inline constexpr const char* sceneBuild  = "sceneBuildUp";
-    inline constexpr const char* sceneBreak  = "sceneBreakDown";
-    inline constexpr const char* sceneLength = "sceneLength";
-
-    inline constexpr const char* isoOn       = "isoOn";
-    inline constexpr const char* isoLevel[]  = { "isoLow", "isoMid", "isoHigh" };
-    inline constexpr const char* isoSelect[] = { "isoLowSel", "isoMidSel", "isoHighSel" };
-    inline constexpr const char* isoFx       = "isoFx";
-    inline constexpr const char* isoAmount   = "isoAmount";
-    inline constexpr const char* isoTransDiv = "isoTransDiv";
-}
 
 /**
  * JUCE wrapper around rtx::Engine. Used unchanged by the Standalone app (which
  * sits between rekordbox's virtual output and the FLX4, see docs/ROUTING.md)
  * and by the VST3.
  */
-class RtxAudioProcessor final : public juce::AudioProcessor
+class RtxAudioProcessor final : public juce::AudioProcessor,
+                                private juce::HighResolutionTimer
 {
 public:
     RtxAudioProcessor();
-    ~RtxAudioProcessor() override = default;
+    ~RtxAudioProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -77,6 +60,12 @@ public:
     float getOutputPeak() const noexcept { return outputPeak.load (std::memory_order_relaxed); }
     void resetPeaks() noexcept { inputPeak.store (0.0f); outputPeak.store (0.0f); }
 
+    /** Start or stop Scene FX auto mode (+1 build, -1 break down). Any non-audio thread. */
+    void toggleSceneAuto (int direction);
+
+    /** Count of controller MIDI messages received; the UI shows activity when it changes. */
+    std::uint32_t getMidiActivity() const noexcept { return midiActivity.load (std::memory_order_relaxed); }
+
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
@@ -104,6 +93,12 @@ private:
     std::atomic<float>* sceneLengthParam = nullptr;
 
     void forwardParameters() noexcept;
+
+    // Controller MIDI: queued on the audio thread, applied on a 2 ms control thread.
+    void hiResTimerCallback() override;
+    void applyMidi (std::uint8_t status, std::uint8_t data1, std::uint8_t data2);
+    control::MidiQueue midiQueue;
+    std::atomic<std::uint32_t> midiActivity { 0 };
 
     std::atomic<float> cpuLoad { 0.0f };
     std::atomic<float> inputPeak { 0.0f };
